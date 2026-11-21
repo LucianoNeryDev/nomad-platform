@@ -1,0 +1,28 @@
+# Copy to vault.yml in this directory, fill in, then encrypt:
+#   ansible-vault encrypt inventories/<name>/group_vars/all/vault.yml
+# vault.yml is gitignored. Never commit it unencrypted.
+---
+# `nomad operator gossip keyring generate`
+vault_nomad_gossip_key: REPLACE_WITH_GOSSIP_KEY
+
+# `nomad tls ca create` and `nomad tls cert create -server|-client ...`
+vault_nomad_tls_ca_pem: |
+  REPLACE_WITH_CA_CERTIFICATE_PEM
+vault_nomad_tls_agents:
+  server-1:
+    cert_pem: |
+      REPLACE_WITH_SERVER_CERTIFICATE_PEM
+    key_pem: |
+      REPLACE_WITH_SERVER_KEY_PEM
+  client-1:
+    cert_pem: |
+      REPLACE_WITH_CLIENT_CERTIFICATE_PEM
+    key_pem: |
+      REPLACE_WITH_CLIENT_KEY_PEM
+
+# ntfy topic for the watchdog. Treat it as a password.
+vault_watchdog_ntfy_topic: REPLACE_WITH_LONG_RANDOM_TOPIC
+
+# Forgejo runner registration tokens, keyed by ci_runners[].name.
+vault_forgejo_runner_tokens:
+  default: REPLACE_WITH_RUNNER_TOKEN

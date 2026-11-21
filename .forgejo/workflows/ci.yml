@@ -1,0 +1,121 @@
+---
+# Checks only: YAML lint, ansible-lint, playbook syntax, Python unit tests and
+# a secret scan. No secrets, no hosts, no deploys.
+# Keep .forgejo/workflows/ci.yml and .github/workflows/ci.yml in step.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.12.1"
+  UV_SHA256: 90b2f223fb69d19db49e117da601f64978593417988530aa733d456141b4bcbb
+  YAMLLINT_VERSION: "1.38.0"
+  ANSIBLE_LINT_VERSION: "26.11.0"
+  ANSIBLE_CORE_VERSION: "2.21.6"
+
+jobs:
+  lint:
+    runs-on: docker
+    timeout-minutes: 15
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Install uv (pinned, checksum-verified)
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          archive=uv-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSL -o "$tmp/$archive" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${archive}"
+          echo "${UV_SHA256}  $tmp/$archive" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$tmp/$archive" -C "$tmp"
+          install -m 0755 "$tmp/uv-x86_64-unknown-linux-gnu/uv" "$tmp/uv-x86_64-unknown-linux-gnu/uvx" "$HOME/.local/bin/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: yamllint
+        run: uvx "yamllint==${YAMLLINT_VERSION}" --strict .
+
+      - name: ansible-lint (production profile)
+        run: uvx --from "ansible-lint==${ANSIBLE_LINT_VERSION}" --with "ansible-core==${ANSIBLE_CORE_VERSION}" ansible-lint
+
+  syntax:
+    runs-on: docker
+    timeout-minutes: 15
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Install uv (pinned, checksum-verified)
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          archive=uv-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSL -o "$tmp/$archive" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${archive}"
+          echo "${UV_SHA256}  $tmp/$archive" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$tmp/$archive" -C "$tmp"
+          install -m 0755 "$tmp/uv-x86_64-unknown-linux-gnu/uv" "$tmp/uv-x86_64-unknown-linux-gnu/uvx" "$HOME/.local/bin/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+
+      - name: Install collections
+        run: uvx --from "ansible-core==${ANSIBLE_CORE_VERSION}" ansible-galaxy collection install -r requirements.yml -p ./collections
+
+      - name: Syntax-check every playbook against the example inventory
+        run: |
+          set -eu
+          for playbook in playbooks/*.yml; do
+            echo "::group::$playbook"
+            uvx --from "ansible-core==${ANSIBLE_CORE_VERSION}" ansible-playbook -i inventories/example/hosts.yml --syntax-check "$playbook"
+            echo "::endgroup::"
+          done
+
+  test:
+    runs-on: docker
+    timeout-minutes: 15
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Install uv (pinned, checksum-verified)
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          archive=uv-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSL -o "$tmp/$archive" "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${archive}"
+          echo "${UV_SHA256}  $tmp/$archive" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$tmp/$archive" -C "$tmp"
+          install -m 0755 "$tmp/uv-x86_64-unknown-linux-gnu/uv" "$tmp/uv-x86_64-unknown-linux-gnu/uvx" "$HOME/.local/bin/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+
+      # age lets the real-age integration test run instead of skipping.
+      - name: Install age
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends age
+
+      - name: Unit tests
+        run: uv run --no-project --python 3.12 python -m unittest discover -s tests -v
+
+  secret-scan:
+    runs-on: docker
+    timeout-minutes: 10
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Scan the tree with gitleaks
+        run: |
+          version=8.30.1
+          sha256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          tmp=$(mktemp -d)
+          archive="gitleaks_${version}_linux_x64.tar.gz"
+          curl -fsSL -o "$tmp/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}"
+          echo "${sha256}  $tmp/$archive" | sha256sum -c -
+          mkdir "$tmp/gitleaks"
+          tar -xzf "$tmp/$archive" -C "$tmp/gitleaks" gitleaks
+          "$tmp/gitleaks/gitleaks" dir . --redact --no-banner --exit-code 1

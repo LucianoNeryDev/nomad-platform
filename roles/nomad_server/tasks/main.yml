@@ -1,0 +1,141 @@
+---
+- name: Nomad directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/nomad.d, mode: "0750" }
+    - { path: "{{ nomad_tls_dir }}", mode: "0700" }
+    - { path: /var/lib/nomad, mode: "0750" }
+
+- name: Query installed Nomad version
+  ansible.builtin.command:
+    argv: [/usr/local/bin/nomad, version]
+  register: nomad_ver
+  changed_when: false
+  failed_when: false
+
+- name: Download Nomad zip
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --fail
+      - --silent
+      - --show-error
+      - --location
+      - --output
+      - "/var/tmp/nomad_{{ nomad_version }}_linux_amd64.zip"
+      - "https://releases.hashicorp.com/nomad/{{ nomad_version }}/nomad_{{ nomad_version }}_linux_amd64.zip"
+  changed_when: true
+  when: nomad_ver.rc != 0 or nomad_version not in (nomad_ver.stdout | default(''))
+
+- name: Verify Nomad zip checksum
+  ansible.builtin.stat:
+    path: "/var/tmp/nomad_{{ nomad_version }}_linux_amd64.zip"
+    checksum_algorithm: sha256
+  register: nomad_zip
+  when: nomad_ver.rc != 0 or nomad_version not in (nomad_ver.stdout | default(''))
+
+- name: Require Nomad checksum
+  ansible.builtin.assert:
+    that:
+      - nomad_zip.stat.checksum == nomad_linux_amd64_sha256
+  when: nomad_zip is not skipped
+
+- name: Install Nomad binary
+  ansible.builtin.unarchive:
+    src: "/var/tmp/nomad_{{ nomad_version }}_linux_amd64.zip"
+    dest: /usr/local/bin
+    remote_src: true
+    mode: "0755"
+  when: nomad_zip is not skipped
+  notify: Restart nomad
+
+- name: Require TLS material for this agent
+  ansible.builtin.assert:
+    that:
+      - nomad_tls_ca_pem | length > 0
+      - nomad_tls_agent_cert_pem | length > 0
+      - nomad_tls_agent_key_pem | length > 0
+    fail_msg: >-
+      Set vault_nomad_tls_ca_pem and vault_nomad_tls_agents['{{ inventory_hostname }}']
+      (cert_pem, key_pem) in an Ansible Vault file. See docs/architecture.md.
+  no_log: true
+
+- name: Install CA certificate
+  ansible.builtin.copy:
+    content: "{{ nomad_tls_ca_pem }}"
+    dest: "{{ nomad_tls_dir }}/nomad-ca.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart nomad
+
+- name: Install agent certificate
+  ansible.builtin.copy:
+    content: "{{ nomad_tls_agent_cert_pem }}"
+    dest: "{{ nomad_tls_dir }}/agent.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart nomad
+
+- name: Install agent key
+  ansible.builtin.copy:
+    content: "{{ nomad_tls_agent_key_pem }}"
+    dest: "{{ nomad_tls_dir }}/agent-key.pem"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart nomad
+
+- name: Require a gossip encryption key
+  ansible.builtin.assert:
+    that:
+      - nomad_gossip_key | length > 0
+    fail_msg: Set vault_nomad_gossip_key (output of `nomad operator gossip keyring generate`).
+  no_log: true
+
+- name: Install Nomad config
+  ansible.builtin.template:
+    src: nomad.hcl.j2
+    dest: /etc/nomad.d/nomad.hcl
+    owner: root
+    group: root
+    mode: "0640"
+  no_log: true
+  diff: false
+  notify: Restart nomad
+
+- name: Validate Nomad config
+  ansible.builtin.command:
+    argv: [/usr/local/bin/nomad, config, validate, /etc/nomad.d]
+  changed_when: false
+
+- name: Install address-ready gate
+  ansible.builtin.template:
+    src: wait-nomad-addr.sh.j2
+    dest: /usr/local/bin/wait-nomad-addr.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install Nomad systemd unit
+  ansible.builtin.template:
+    src: nomad.service.j2
+    dest: /etc/systemd/system/nomad.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart nomad
+
+- name: Enable and start Nomad
+  ansible.builtin.systemd:
+    name: nomad
+    enabled: true
+    state: started
+    daemon_reload: true

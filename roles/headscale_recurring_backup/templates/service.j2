@@ -1,0 +1,57 @@
+# Disabled provisioning fixture. Notifier deferred: NO dangling OnFailure.
+# Producer/collector/retention require per-side activation; freshness does not.
+[Unit]
+Description=Recurring Headscale {{ item }} (separate activation approval required)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/headscale-backup {{ 'producer' if item == 'source' else item }}
+TimeoutStartSec={{ 330 if item == 'source' else 630 if item == 'collector' else 20 if item == 'freshness' else 65 }}
+TimeoutStopSec=15
+KillMode=control-group
+SendSIGKILL=yes
+User={{ 'root' if item == 'source' else 'hsbackup' }}
+Group={{ 'root' if item == 'source' else 'hsbackup' }}
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateMounts=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+LimitCORE=0
+TasksMax=32
+MemoryMax={{ '768M' if item == 'source' else '256M' }}
+MemorySwapMax=0
+Environment=PATH=/usr/bin:/bin LANG=C LC_ALL=C HOME=/nonexistent
+UnsetEnvironment=SSH_AUTH_SOCK BASH_ENV ENV PYTHONPATH PYTHONHOME LD_PRELOAD LD_LIBRARY_PATH
+{% if item == 'source' %}
+SupplementaryGroups=hsbackup-read
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+BindReadOnlyPaths=/var/lib/headscale
+TemporaryFileSystem=/run/headscale-backup-plain:rw,nosuid,nodev,noexec,noswap,size=192M,mode=0700
+ReadWritePaths=/var/lib/headscale-backup-source/generations /var/lib/headscale-backup-source/staging /var/lib/headscale-backup-source/state /run/headscale-backup-plain
+{% else %}
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+{% if item == 'collector' %}
+IPAddressAllow={{ headscale_recurring_source_address }}
+{% endif %}
+ReadOnlyPaths=/etc/headscale-backup
+{% if item != 'freshness' %}
+ReadWritePaths=/var/lib/headscale-backup-collector/history /var/lib/headscale-backup-collector/staging /var/lib/headscale-backup-collector/state /var/lib/headscale-backup-collector/trash
+{% endif %}
+{% endif %}

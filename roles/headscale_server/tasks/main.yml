@@ -1,0 +1,196 @@
+---
+- name: Install nginx and certbot
+  ansible.builtin.apt:
+    name:
+      - nginx
+      - certbot
+      - python3-certbot-nginx
+      - ca-certificates
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create Headscale directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ headscale_deb_dir }}"
+    - "{{ headscale_config_dir }}"
+    - "{{ headscale_acme_webroot }}/.well-known/acme-challenge"
+
+- name: Query installed Headscale version
+  ansible.builtin.command: dpkg-query -W -f=${Version} headscale
+  register: headscale_installed
+  changed_when: false
+  failed_when: false
+
+- name: Stat cached Headscale deb
+  ansible.builtin.stat:
+    path: "{{ headscale_deb_path }}"
+    checksum_algorithm: sha256
+  register: headscale_deb
+
+- name: Download pinned Headscale deb
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --fail
+      - --silent
+      - --show-error
+      - --location
+      - --output
+      - "{{ headscale_deb_path }}"
+      - "{{ headscale_deb_url }}"
+  changed_when: true
+  when:
+    - headscale_installed.stdout != headscale_version
+    - not (headscale_deb.stat.exists | default(false) and headscale_deb.stat.checksum == headscale_deb_sha256)
+
+- name: Verify Headscale deb checksum
+  ansible.builtin.stat:
+    path: "{{ headscale_deb_path }}"
+    checksum_algorithm: sha256
+  register: headscale_deb_verified
+  when: headscale_installed.stdout != headscale_version
+
+- name: Require matching Headscale deb checksum
+  ansible.builtin.assert:
+    that:
+      - headscale_deb_verified.stat.exists
+      - headscale_deb_verified.stat.checksum == headscale_deb_sha256
+    fail_msg: "Headscale deb checksum mismatch (want {{ headscale_deb_sha256 }})"
+  when: headscale_installed.stdout != headscale_version
+
+- name: Install pinned Headscale deb
+  ansible.builtin.apt:
+    deb: "{{ headscale_deb_path }}"
+  when: headscale_installed.stdout != headscale_version
+  notify: Restart headscale
+
+- name: Hold Headscale package
+  ansible.builtin.dpkg_selections:
+    name: headscale
+    selection: hold
+
+- name: Install Headscale config
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: "{{ headscale_config_dir }}/config.yaml"
+    owner: headscale
+    group: headscale
+    mode: "0640"
+  notify: Restart headscale
+
+- name: Install deny-by-default policy
+  ansible.builtin.copy:
+    src: "{{ playbook_dir | dirname }}/headscale/policy.hujson"
+    dest: "{{ headscale_config_dir }}/policy.hujson"
+    owner: headscale
+    group: headscale
+    mode: "0640"
+  notify: Reload headscale
+
+- name: Validate Headscale config
+  ansible.builtin.command: headscale configtest
+  changed_when: false
+
+- name: Disable Debian default nginx site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Check for existing certificate
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ headscale_public_hostname }}/fullchain.pem"
+  register: headscale_cert
+
+- name: Install nginx Headscale site
+  ansible.builtin.template:
+    src: nginx-headscale.conf.j2
+    dest: "{{ headscale_nginx_site }}"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    headscale_have_cert: "{{ headscale_cert.stat.exists }}"
+  notify: Reload nginx
+
+- name: Enable nginx Headscale site
+  ansible.builtin.file:
+    src: "{{ headscale_nginx_site }}"
+    dest: /etc/nginx/sites-enabled/headscale
+    state: link
+  notify: Reload nginx
+
+- name: Flush nginx handlers before ACME
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start Headscale
+  ansible.builtin.systemd:
+    name: headscale
+    enabled: true
+    state: started
+
+- name: Enable and start nginx
+  ansible.builtin.systemd:
+    name: nginx
+    enabled: true
+    state: started
+
+- name: Resolve public Headscale hostname
+  ansible.builtin.command: "getent ahosts {{ headscale_public_hostname }}"
+  register: headscale_dns
+  changed_when: false
+  failed_when: false
+
+- name: Require grey-cloud DNS to this host
+  ansible.builtin.assert:
+    that:
+      - headscale_public_ipv4 in headscale_dns.stdout
+    fail_msg: >-
+      {{ headscale_public_hostname }} does not resolve to {{ headscale_public_ipv4 }}.
+      Create DNS-only (grey-cloud, not proxied) A/AAAA records, then re-run
+      playbooks/headscale.yml. Certbot cannot issue a certificate until then.
+
+- name: Issue Let's Encrypt certificate
+  ansible.builtin.command:
+    argv:
+      - certbot
+      - certonly
+      - --webroot
+      - --webroot-path
+      - "{{ headscale_acme_webroot }}"
+      - -d
+      - "{{ headscale_public_hostname }}"
+      - --non-interactive
+      - --agree-tos
+      - --email
+      - "{{ headscale_acme_email }}"
+      - --keep-until-expiring
+      - --preferred-challenges
+      - http
+  register: headscale_certbot
+  changed_when: "'Certificate not yet due for renewal' not in headscale_certbot.stdout"
+
+- name: Recheck certificate after issuance
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ headscale_public_hostname }}/fullchain.pem"
+  register: headscale_cert_after
+
+- name: Install nginx Headscale site with TLS
+  ansible.builtin.template:
+    src: nginx-headscale.conf.j2
+    dest: "{{ headscale_nginx_site }}"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    headscale_have_cert: "{{ headscale_cert_after.stat.exists }}"
+  notify: Reload nginx
+  when: headscale_cert_after.stat.exists

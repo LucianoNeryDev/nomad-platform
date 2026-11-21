@@ -1,0 +1,5 @@
+#!/bin/sh
+# Host-local renewal hook. Do not copy certificates from another node.
+set -e
+nginx -t
+systemctl reload nginx

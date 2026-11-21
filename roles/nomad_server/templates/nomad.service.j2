@@ -1,0 +1,20 @@
+[Unit]
+Description=Nomad server agent
+Documentation=https://developer.hashicorp.com/nomad/docs
+Wants=network-online.target tailscaled.service docker.service
+After=network-online.target tailscaled.service docker.service
+
+[Service]
+Type=notify
+ExecStartPre=/usr/local/bin/wait-nomad-addr.sh
+ExecStart=/usr/local/bin/nomad agent -config=/etc/nomad.d
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=process
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+TasksMax=infinity
+OOMScoreAdjust=-1000
+
+[Install]
+WantedBy=multi-user.target

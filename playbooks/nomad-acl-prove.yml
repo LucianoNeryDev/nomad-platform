@@ -1,0 +1,71 @@
+---
+# Negative proofs for the Nomad API: plain HTTP fails, HTTPS without a client
+# certificate fails (when nomad_verify_https_client is true), and a valid
+# client certificate without an ACL token is denied.
+- name: Prove Nomad TLS and ACL deny
+  hosts: nomad_servers
+  gather_facts: false
+  vars_files:
+    - vars/nomad-cli.yml
+  vars:
+    nomad_api: "{{ nomad_bind_addr }}:4646"
+  tasks:
+    - name: Plain HTTP to the Nomad API
+      ansible.builtin.command:
+        argv: [curl, -sS, -o, /dev/null, -w, "%{http_code}", --max-time, "3", "http://{{ nomad_api }}/v1/agent/self"]
+      register: nomad_http_plain
+      failed_when: false
+      changed_when: false
+
+    - name: HTTPS without a client certificate
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - --max-time
+          - "3"
+          - --cacert
+          - "{{ nomad_cli_env.NOMAD_CACERT }}"
+          - "https://{{ nomad_api }}/v1/agent/self"
+      register: nomad_https_nocert
+      failed_when: false
+      changed_when: false
+
+    - name: HTTPS with a client certificate and no ACL token
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -sS
+          - -o
+          - /dev/null
+          - -w
+          - "%{http_code}"
+          - --max-time
+          - "5"
+          - --cacert
+          - "{{ nomad_cli_env.NOMAD_CACERT }}"
+          - --cert
+          - "{{ nomad_cli_env.NOMAD_CLIENT_CERT }}"
+          - --key
+          - "{{ nomad_cli_env.NOMAD_CLIENT_KEY }}"
+          - "https://{{ nomad_api }}/v1/agent/self"
+      register: nomad_https_notoken
+      changed_when: false
+
+    - name: Require closed failures
+      ansible.builtin.assert:
+        that:
+          - nomad_http_plain.rc != 0 or (nomad_http_plain.stdout | trim) in ["000", "400", ""]
+          - >-
+            not (nomad_verify_https_client | default(true) | bool)
+            or nomad_https_nocert.rc != 0
+            or (nomad_https_nocert.stdout | trim) in ["000", "400"]
+          - (nomad_https_notoken.stdout | trim) in ["401", "403"]
+        fail_msg: >-
+          http={{ nomad_http_plain.stdout }} rc={{ nomad_http_plain.rc }}
+          nocert={{ nomad_https_nocert.stdout }} rc={{ nomad_https_nocert.rc }}
+          notoken={{ nomad_https_notoken.stdout }}

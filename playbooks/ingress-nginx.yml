@@ -1,0 +1,8 @@
+---
+# Public application ingress: host nginx with a default-deny catch-all and one
+# explicit vhost per name (ADR 0005). Not Traefik, not a Nomad job.
+- name: Nginx default-deny on public edges
+  hosts: public_edges
+  gather_facts: true
+  roles:
+    - ingress_nginx

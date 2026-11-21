@@ -1,0 +1,17 @@
+# Installed DISABLED and STOPPED. Never enable from provisioning handlers.
+[Unit]
+Description=Recurring Headscale {{ item }} schedule (disabled fixture)
+
+[Timer]
+Unit=headscale-recurring-{{ item }}.service
+{% if item == 'freshness' %}
+OnBootSec=5min
+OnUnitActiveSec=5min
+{% else %}
+OnCalendar={{ '*-*-* 02:00:00 UTC' if item == 'source' else '*-*-* *:15:00 UTC' if item == 'collector' else '*-*-* 04:00:00 UTC' }}
+RandomizedDelaySec={{ '5min' if item == 'source' else '2min' if item == 'collector' else '0' }}
+Persistent=true
+{% endif %}
+
+[Install]
+WantedBy=timers.target

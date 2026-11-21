@@ -1,0 +1,12 @@
+---
+# Explicit A and AAAA queries. getent ahosts is not used: on an IPv4-only host
+# glibc AI_ADDRCONFIG can omit a published AAAA, which would hide a bad record.
+- name: Classify explicit A and AAAA answers
+  ansible.builtin.script: >-
+    dns-preflight.py
+    --query {{ ingress_public_hostname }}
+    --expected-ipv4 {{ ingress_expected_ipv4 | default(ansible_host) }}
+    --expected-ipv6 {{ ingress_expected_ipv6 | default('none', true) }}
+    --allow-aaaa {{ ingress_allow_aaaa | bool | ternary('true', 'false') }}
+  register: ingress_dns_preflight
+  changed_when: false

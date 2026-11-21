@@ -1,0 +1,25 @@
+---
+# Install the current script and run one watchdog pass on every watchdog host.
+# Fails when any check fails; alerts still go out through ntfy.
+- name: Run watchdog once
+  hosts: watchdogs
+  gather_facts: false
+  tasks:
+    - name: Install latest script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/roles/watchdog/files/fleet-watchdog"
+        dest: /usr/local/sbin/fleet-watchdog
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Run watchdog
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/fleet-watchdog]
+      register: watchdog_once
+      changed_when: false
+      no_log: true
+
+    - name: Show result
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} watchdog one-shot passed"

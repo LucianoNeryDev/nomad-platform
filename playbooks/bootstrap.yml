@@ -1,0 +1,16 @@
+---
+# First contact: proves SSH, sudo and Python before anything else runs.
+#   ansible-playbook playbooks/bootstrap.yml -e target=<host or group>
+- name: Bootstrap connectivity
+  hosts: "{{ target | default('all') }}"
+  gather_facts: true
+  tasks:
+    - name: Ping
+      ansible.builtin.ping:
+
+    - name: Require a supported distribution
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == 'Debian'
+          - ansible_architecture == 'x86_64'
+        fail_msg: These roles target Debian-family amd64 hosts.

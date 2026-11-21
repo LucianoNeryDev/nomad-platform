@@ -1,0 +1,71 @@
+---
+- name: Install CNI prerequisites
+  ansible.builtin.apt:
+    name:
+      - iptables
+      - ca-certificates
+      - curl
+      - unzip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install Docker
+  ansible.builtin.apt:
+    name: docker.io
+    state: present
+  when: container_runtime_manage_docker | default(true) | bool
+
+- name: Enable Docker
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+  when: container_runtime_manage_docker | default(true) | bool
+
+- name: CNI bin directory
+  ansible.builtin.file:
+    path: /opt/cni/bin
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Stat CNI plugin
+  ansible.builtin.stat:
+    path: /opt/cni/bin/bridge
+  register: cni_bridge
+
+- name: Download CNI plugins
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --fail
+      - --silent
+      - --show-error
+      - --location
+      - --output
+      - "/var/tmp/cni-plugins-linux-amd64-v{{ cni_plugins_version }}.tgz"
+      - "https://github.com/containernetworking/plugins/releases/download/v{{ cni_plugins_version }}/cni-plugins-linux-amd64-v{{ cni_plugins_version }}.tgz"
+  changed_when: true
+  when: not cni_bridge.stat.exists
+
+- name: Verify CNI checksum
+  ansible.builtin.stat:
+    path: "/var/tmp/cni-plugins-linux-amd64-v{{ cni_plugins_version }}.tgz"
+    checksum_algorithm: sha256
+  register: cni_tgz
+  when: not cni_bridge.stat.exists
+
+- name: Require CNI checksum
+  ansible.builtin.assert:
+    that:
+      - cni_tgz.stat.checksum == cni_plugins_sha256
+  when: not cni_bridge.stat.exists
+
+- name: Install CNI plugins
+  ansible.builtin.unarchive:
+    src: "/var/tmp/cni-plugins-linux-amd64-v{{ cni_plugins_version }}.tgz"
+    dest: /opt/cni/bin
+    remote_src: true
+  when: not cni_bridge.stat.exists

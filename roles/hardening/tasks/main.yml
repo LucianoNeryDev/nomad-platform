@@ -1,0 +1,92 @@
+---
+- name: Refuse an SSH port the firewall would not allow
+  ansible.builtin.assert:
+    that:
+      - (fleet_ssh_port | string) in (fleet_ufw_allow | selectattr('proto', 'equalto', 'tcp') | map(attribute='port') | map('string') | list)
+      - "'4646' not in (fleet_ufw_allow | map(attribute='port') | map('string') | list)"
+      - "'4647' not in (fleet_ufw_allow | map(attribute='port') | map('string') | list)"
+      - "'4648' not in (fleet_ufw_allow | map(attribute='port') | map('string') | list)"
+    fail_msg: >-
+      fleet_ufw_allow must allow SSH on {{ fleet_ssh_port }}/tcp and must not
+      list the Nomad ports 4646-4648. Refusing to change sshd or UFW.
+
+- name: Install SSH hardening drop-in
+  ansible.builtin.template:
+    dest: /etc/ssh/sshd_config.d/99-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+    src: sshd-hardening.conf.j2
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload ssh
+
+- name: Disable cloud-init password authentication override
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/50-cloud-init.conf
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      PasswordAuthentication no
+  notify: Reload ssh
+
+- name: Install fail2ban jail
+  ansible.builtin.template:
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: "0644"
+    src: jail.local.j2
+  notify: Restart fail2ban
+
+- name: Enable fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    enabled: true
+    state: started
+
+- name: Install sysctl hardening
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/99-hardening.conf
+    reload: true
+  loop:
+    - { key: net.ipv4.conf.all.accept_redirects, value: "0" }
+    - { key: net.ipv6.conf.all.accept_redirects, value: "0" }
+    - { key: net.ipv4.conf.default.accept_redirects, value: "0" }
+    - { key: net.ipv6.conf.default.accept_redirects, value: "0" }
+    - { key: net.ipv4.conf.all.send_redirects, value: "0" }
+    - { key: net.ipv4.conf.all.accept_source_route, value: "0" }
+    - { key: net.ipv6.conf.all.accept_source_route, value: "0" }
+    - { key: net.ipv4.tcp_syncookies, value: "1" }
+    - { key: net.ipv4.conf.all.log_martians, value: "1" }
+    - { key: vm.swappiness, value: "10" }
+
+- name: Enable UFW IPv6
+  ansible.builtin.lineinfile:
+    path: /etc/default/ufw
+    regexp: '^IPV6='
+    line: IPV6=yes
+
+- name: Default deny incoming
+  community.general.ufw:
+    direction: incoming
+    policy: deny
+
+- name: Default allow outgoing
+  community.general.ufw:
+    direction: outgoing
+    policy: allow
+
+- name: Allow required ports
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+    comment: "{{ item.comment }}"
+  loop: "{{ fleet_ufw_allow }}"
+
+- name: Enable UFW
+  community.general.ufw:
+    state: enabled

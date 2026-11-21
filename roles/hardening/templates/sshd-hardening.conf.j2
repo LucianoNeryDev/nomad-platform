@@ -1,0 +1,19 @@
+# Managed by Ansible (roles/hardening). Validated with sshd -t before install.
+Port {{ fleet_ssh_port }}
+{% if fleet_ssh_loopback_port22 | default(false) | bool and (fleet_ssh_port | int) != 22 %}
+# Keep a loopback-only listener on 22 for local tools that assume the default
+# port, while the public listener stays on {{ fleet_ssh_port }}.
+ListenAddress 0.0.0.0:{{ fleet_ssh_port }}
+ListenAddress [::]:{{ fleet_ssh_port }}
+ListenAddress 127.0.0.1:22
+{% endif %}
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+X11Forwarding no
+AllowTcpForwarding {{ 'yes' if fleet_ssh_allow_tcp_forwarding | default(true) | bool else 'no' }}
+MaxAuthTries 3
+LoginGraceTime 20
+AllowUsers {{ fleet_ssh_allowed_users | join(' ') }}

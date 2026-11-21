@@ -1,0 +1,72 @@
+---
+# Join one Nomad client. Mints a one-use introduction token on the server
+# (strict client introduction), installs it on the target, then applies the
+# container runtime and client roles. The node joins ineligible by default;
+# enable scheduling deliberately with `nomad node eligibility -enable`.
+#   ansible-playbook playbooks/nomad-client.yml -e target=<host>
+- name: Create an introduction token for the target
+  hosts: nomad_servers[0]
+  gather_facts: false
+  vars_files:
+    - vars/nomad-cli.yml
+  tasks:
+    - name: Require one client target
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - target in groups['nomad_clients']
+          - target not in groups['nomad_servers']
+        fail_msg: Set -e target=<host in nomad_clients and not a server>.
+
+    - name: Read operator token on the controller
+      ansible.builtin.set_fact:
+        nomad_operator_token: "{{ (lookup('ansible.builtin.file', nomad_token_dir ~ '/operator.json') | from_json).SecretID }}"
+      no_log: true
+
+    - name: Create a short-lived introduction token
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/nomad
+          - node
+          - intro
+          - create
+          - "-node-name={{ hostvars[target].fleet_hostname | default(target) }}"
+          - -node-pool=default
+          - -ttl=15m
+          - -json
+      environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_operator_token}) }}"
+      register: nomad_intro
+      changed_when: true
+      no_log: true
+
+    - name: Keep the JWT in this host's facts for the next play
+      ansible.builtin.set_fact:
+        nomad_intro_jwt: "{{ (nomad_intro.stdout | from_json).JWT }}"
+      no_log: true
+
+- name: Install the Nomad client
+  hosts: "{{ target | default('target_is_required') }}"
+  serial: 1
+  gather_facts: true
+  vars:
+    nomad_intro_jwt: "{{ hostvars[groups['nomad_servers'][0]].nomad_intro_jwt }}"
+  pre_tasks:
+    - name: Client state dir for the introduction token
+      ansible.builtin.file:
+        path: /var/lib/nomad/client
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Install the introduction JWT
+      ansible.builtin.copy:
+        content: "{{ nomad_intro_jwt }}"
+        dest: /var/lib/nomad/client/intro_token.jwt
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+  roles:
+    - container_runtime
+    - nomad_client

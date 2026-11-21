@@ -1,0 +1,6 @@
+---
+# Must equal the installed docker-ce package version exactly.
+ci_docker_version: "5:29.6.1-1~debian.13~trixie"
+# One unprivileged user, subordinate ID range and rootless dockerd per runner.
+ci_runners:
+  - { name: default, user: ci-default, uid: 2101, sub: 165536, volume: ci-default }

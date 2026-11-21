@@ -1,0 +1,12 @@
+---
+# SSH listens here. Changing it is safe only when fleet_ufw_allow already
+# allows the new port and the inventory's ansible_port follows it.
+fleet_ssh_port: 22
+fleet_ssh_allowed_users:
+  - "{{ fleet_admin_user | default('deploy') }}"
+fleet_ssh_allow_tcp_forwarding: true
+fleet_ssh_loopback_port22: false
+# Inbound allow-list applied by UFW on top of default deny. Keep the SSH entry
+# first; never add the Nomad ports 4646-4648 here.
+fleet_ufw_allow:
+  - { port: "{{ fleet_ssh_port | string }}", proto: tcp, comment: ssh }

@@ -1,0 +1,30 @@
+---
+ansible_host: 203.0.113.10
+fleet_hostname: server-1
+# Example tailnet address (100.64.0.0/10), assigned by Headscale at enrollment.
+nomad_bind_addr: 100.64.100.11
+tailscale_tags:
+  - tag:nomad-server
+  - tag:nomad-client
+  - tag:ingress
+  - tag:backup-store
+fleet_ufw_allow:
+  - { port: "{{ fleet_ssh_port | string }}", proto: tcp, comment: ssh }
+  - { port: "80", proto: tcp, comment: http }
+  - { port: "443", proto: tcp, comment: https }
+  - { port: "41641", proto: udp, comment: tailscale }
+# Production echo name lives here only.
+ingress_public_hostname: echo.example.com
+ingress_echo_upstreams:
+  - 100.64.100.11:8088
+  - 100.64.100.13:8088
+ingress_listen_ipv6: true
+ingress_allow_aaaa: true
+ingress_expected_ipv4: 203.0.113.10
+ingress_expected_ipv6: "2001:db8:10::10"
+watchdog_units: [nomad, nginx, tailscaled]
+watchdog_urls:
+  - { name: headscale, url: "https://headscale.example.com/health", check: status, expect: "200" }
+  - { name: app, url: "https://app.example.com/ready", check: status, expect: "200" }
+watchdog_files:
+  - { name: headscale-backup, path: /var/backups/fleet/headscale.tgz.age, max_days: 8 }

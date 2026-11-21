@@ -1,0 +1,27 @@
+---
+ansible_host: 198.51.100.30
+fleet_hostname: edge-1
+nomad_bind_addr: 100.64.100.13  # example tailnet address
+nomad_datacenter: dc-b
+nomad_node_class: small
+nomad_meta_provider: provider-b
+nomad_meta_bandwidth: fast-metered
+nomad_meta_metered: "true"
+# Host nginx may terminate the canary; Nomad must not claim 80/443.
+nomad_meta_public_ingress: "false"
+nomad_meta_gpu_vendor: none
+nomad_meta_stateful: "false"
+nomad_meta_power: datacenter
+tailscale_tags:
+  - tag:nomad-client
+  - tag:backup-store
+# Never add 80/443 here: the baseline would open them without the canary's
+# gates. ingress-echo-canary.yml opens them itself. Never add 4646-4648.
+fleet_ufw_allow:
+  - { port: "{{ fleet_ssh_port | string }}", proto: tcp, comment: ssh }
+  - { port: "41641", proto: udp, comment: tailscale }
+# IPv4 only: no AAAA may exist for the canary name.
+ingress_expected_ipv4: 198.51.100.30
+watchdog_units: [nomad, tailscaled]
+watchdog_files:
+  - { name: nomad-snapshot, path: /var/backups/fleet/nomad-raft.snap.age, max_days: 8 }

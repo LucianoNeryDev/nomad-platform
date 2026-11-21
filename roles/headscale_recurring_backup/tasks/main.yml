@@ -1,0 +1,148 @@
+---
+- name: Require exact target, separate disabled-provision approval and admission
+  ansible.builtin.assert:
+    that:
+      - headscale_recurring_side in ['source', 'collector']
+      - inventory_hostname == (headscale_recurring_source_host if headscale_recurring_side == 'source' else headscale_recurring_collector_host)
+      - ansible_hostname == inventory_hostname
+      - ansible_play_hosts_all == [inventory_hostname]
+      - headscale_recurring_apply_confirm == ('provision-headscale-recurring-source-disabled' if headscale_recurring_side == 'source' else 'provision-headscale-recurring-collector-disabled')
+      - headscale_recurring_activation_enabled is sameas false
+      - headscale_recurring_stream_id is match('^[0-9a-f]{32}$')
+      - headscale_recurring_admission.separate_provision_approval | default(false) is sameas true
+      - headscale_recurring_admission.real_age_integration | default(false) is sameas true
+      - headscale_recurring_admission.independent_recovery_copy | default(false) is sameas true
+      - headscale_recurring_admission.installed_runtime | default(false) is sameas true
+      - headscale_recurring_admission.trusted_executable_ancestry | default(false) is sameas true
+      - headscale_recurring_admission.reviewed_artifact_provenance | default(false) is sameas true
+      - headscale_recurring_admission.clock_synchronized | default(false) is sameas true
+      - headscale_recurring_admission.ssh_pin_and_egress | default(false) is sameas true
+      - headscale_recurring_admission.effective_sshd_environment_and_shell_startup | default(false) is sameas true
+      - headscale_recurring_admission.administrator_entries_preserved | default(false) is sameas true
+      - headscale_recurring_admission.notifier_deferred_activation_blocked | default(false) is sameas true
+    fail_msg: "Recurring backup provisioning admission incomplete; activation remains blocked."
+
+- name: Require additional installed source security evidence
+  ansible.builtin.assert:
+    that:
+      - headscale_recurring_recipient is match('^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$')
+      - headscale_recurring_admission.readonly_sqlite_wal | default(false) is sameas true
+      - headscale_recurring_admission.no_active_swap | default(false) is sameas true
+      - headscale_recurring_admission.private_noswap_tmpfs_and_sigkill_teardown | default(false) is sameas true
+      - headscale_recurring_admission.hibernate_and_crashdump_reviewed | default(false) is sameas true
+      - headscale_recurring_admission.rotation_serialized | default(false) is sameas true
+      - headscale_recurring_collector_egress is match('^[0-9.]{7,15}$')
+      - headscale_recurring_collector_public_key is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$')
+  when: headscale_recurring_side == 'source'
+
+- name: Require supplied dedicated collector credentials and pin evidence
+  ansible.builtin.assert:
+    that:
+      - headscale_recurring_recipient_sha256 is match('^[0-9a-f]{64}$')
+      - headscale_recurring_source_address is match('^[0-9.]{7,15}$')
+      - headscale_recurring_source_host_key_sha256 is match('^SHA256:[A-Za-z0-9+/]{43}$')
+      - headscale_recurring_source_known_hosts_src | length > 0
+      - headscale_recurring_collector_identity_src | length > 0
+  when: headscale_recurring_side == 'collector'
+
+- name: Inspect reviewed dependencies already installed, never install packages
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    checksum_algorithm: sha256
+  loop: "{{ ['/usr/bin/python3', '/usr/bin/age', '/usr/bin/timedatectl'] if headscale_recurring_side == 'source' else ['/usr/bin/python3', '/usr/bin/ssh'] }}"
+  register: headscale_recurring_dependencies
+
+- name: Require reviewed dependency checksums and secure regular executables
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isreg
+      - not item.stat.islnk
+      - item.stat.uid == 0
+      - item.stat.mode == '0755'
+      - headscale_recurring_dependency_sha256[item.item] | default('') is match('^[0-9a-f]{64}$')
+      - item.stat.checksum == headscale_recurring_dependency_sha256[item.item]
+  loop: "{{ headscale_recurring_dependencies.results }}"
+
+- name: Refuse activation artifact during disabled provisioning
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - /etc/headscale-backup/activation.json
+    - /etc/headscale-backup/activation-source.json
+    - /etc/headscale-backup/activation-collector.json
+  register: headscale_recurring_activation
+
+- name: Keep activation separately gated
+  ansible.builtin.assert:
+    that: not item.stat.exists
+  loop: "{{ headscale_recurring_activation.results }}"
+
+- name: Prepare source-only identities and permissions
+  ansible.builtin.import_tasks: source.yml
+  when: headscale_recurring_side == 'source'
+
+- name: Prepare collector-only identity and permissions
+  ansible.builtin.import_tasks: collector.yml
+  when: headscale_recurring_side == 'collector'
+
+- name: Install root-owned library and entrypoint directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /usr/local/lib/headscale-backup
+    - /usr/local/lib/headscale-backup/headscale_backup
+    - /usr/local/libexec
+
+- name: Install reviewed Python modules, no writable import directory
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../scripts/headscale_backup/{{ item }}.py"
+    dest: "/usr/local/lib/headscale-backup/headscale_backup/{{ item }}.py"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [__init__, contracts, storage, archive, process, producer, reader, transport, collector, policy, inspect, cli]
+
+- name: Install isolated fixed-path production entrypoint
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../scripts/headscale-backup-entrypoint.py"
+    dest: /usr/local/libexec/headscale-backup
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install new service fixtures only
+  ansible.builtin.template:
+    src: service.j2
+    dest: "/etc/systemd/system/headscale-recurring-{{ item }}.service"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ ['source'] if headscale_recurring_side == 'source' else ['collector', 'freshness', 'retention'] }}"
+
+- name: Install new timer fixtures only
+  ansible.builtin.template:
+    src: timer.j2
+    dest: "/etc/systemd/system/headscale-recurring-{{ item }}.timer"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ ['source'] if headscale_recurring_side == 'source' else ['collector', 'freshness', 'retention'] }}"
+
+- name: Ensure every new timer is DISABLED and STOPPED, never enable via handler
+  ansible.builtin.systemd_service:
+    name: "headscale-recurring-{{ item }}.timer"
+    enabled: false
+    state: stopped
+    daemon_reload: true
+  loop: "{{ ['source'] if headscale_recurring_side == 'source' else ['collector', 'freshness', 'retention'] }}"
+
+- name: Explain separate activation gate
+  ansible.builtin.debug:
+    msg: "Installed disabled fixtures only. No notifier is installed: activation artifact and timer enablement remain BLOCKED pending notifier, real capture/collection/authenticated decryption/recovery-copy and installed-host security review. Legacy monitoring remains unchanged."

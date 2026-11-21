@@ -1,0 +1,64 @@
+# Managed by Ansible (roles/nomad_server).
+name       = "{{ fleet_hostname | default(inventory_hostname) }}"
+data_dir   = "/var/lib/nomad"
+bind_addr  = "{{ nomad_bind_addr }}"
+region     = "{{ nomad_region }}"
+datacenter = "{{ nomad_datacenter }}"
+
+# Every listener binds to the private-network address only.
+advertise {
+  http = "{{ nomad_bind_addr }}"
+  rpc  = "{{ nomad_bind_addr }}"
+  serf = "{{ nomad_bind_addr }}"
+}
+
+server {
+  enabled          = true
+  bootstrap_expect = {{ nomad_bootstrap_expect }}
+  encrypt          = "{{ nomad_gossip_key }}"
+  client_introduction {
+    enforcement          = "{{ nomad_client_introduction_enforcement }}"
+    default_identity_ttl = "{{ nomad_client_introduction_default_ttl }}"
+    max_identity_ttl     = "{{ nomad_client_introduction_max_ttl }}"
+  }
+}
+
+client {
+  enabled = {{ 'true' if nomad_server_client_enabled | bool else 'false' }}
+{% if nomad_server_client_enabled | bool %}
+  servers = ["{{ nomad_bind_addr }}:4647"]
+  reserved {
+    cpu    = {{ nomad_reserved_cpu }}
+    memory = {{ nomad_reserved_memory }}
+  }
+  host_network "overlay" {
+    interface = "tailscale0"
+  }
+  host_network "public" {
+    cidr = "{{ ansible_default_ipv4.address }}/32"
+  }
+  options {
+    "driver.raw_exec.enable" = "0"
+  }
+{% endif %}
+}
+
+tls {
+  http                   = true
+  rpc                    = true
+  verify_server_hostname = true
+  verify_https_client    = {{ 'true' if nomad_verify_https_client | bool else 'false' }}
+  ca_file                = "{{ nomad_tls_dir }}/nomad-ca.pem"
+  cert_file              = "{{ nomad_tls_dir }}/agent.pem"
+  key_file               = "{{ nomad_tls_dir }}/agent-key.pem"
+}
+
+acl {
+  enabled = true
+}
+
+ui {
+  enabled = {{ 'true' if nomad_ui_enabled | bool else 'false' }}
+}
+
+disable_update_check = true

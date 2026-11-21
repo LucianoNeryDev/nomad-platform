@@ -1,0 +1,11 @@
+---
+fleet_timezone: Etc/UTC
+fleet_packages:
+  - curl
+  - git
+  - ufw
+  - fail2ban
+  - unattended-upgrades
+  - python3
+  - sudo
+  - ca-certificates

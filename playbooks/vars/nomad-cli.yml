@@ -1,0 +1,13 @@
+---
+# Environment for the nomad CLI when a play runs it on a Nomad server. The API
+# listens on the private-network address with mutual TLS; the agent's own
+# certificate doubles as the CLI client certificate.
+nomad_cli_tls_dir: "{{ nomad_tls_dir | default('/etc/nomad.d/tls') }}"
+nomad_cli_env:
+  NOMAD_ADDR: "https://{{ nomad_bind_addr }}:4646"
+  NOMAD_CACERT: "{{ nomad_cli_tls_dir }}/nomad-ca.pem"
+  NOMAD_CLIENT_CERT: "{{ nomad_cli_tls_dir }}/agent.pem"
+  NOMAD_CLIENT_KEY: "{{ nomad_cli_tls_dir }}/agent-key.pem"
+# Escrow on the controller (never on a fleet host, never in git).
+nomad_secrets_dir: "{{ fleet_secrets_local }}/nomad"
+nomad_token_dir: "{{ nomad_secrets_dir }}/tokens"

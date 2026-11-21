@@ -1,0 +1,82 @@
+---
+# Add 80/tcp and 443/tcp only. Never open Nomad 4646-4648.
+- name: Public allow-list cannot include Nomad control ports
+  ansible.builtin.assert:
+    that:
+      - "'4646' not in (fleet_ufw_allow | map(attribute='port') | list)"
+      - "'4647' not in (fleet_ufw_allow | map(attribute='port') | list)"
+      - "'4648' not in (fleet_ufw_allow | map(attribute='port') | list)"
+    fail_msg: Nomad control ports must stay off the public firewall.
+
+- name: Read firewall before opening HTTP
+  ansible.builtin.command:
+    argv: [ufw, status, verbose]
+  register: ingress_ufw_before
+  changed_when: false
+
+- name: Classify firewall before opening HTTP
+  ansible.builtin.script: >-
+    ufw-http-gate.py
+    --ssh-port {{ fleet_ssh_port | int }}
+    --tailscale-port {{ tailscale_udp_port | default(41641) | int }}
+    --http-comment {{ ingress_ufw_http_comment | quote }}
+    --https-comment {{ ingress_ufw_https_comment | quote }}
+  environment:
+    INGRESS_UFW_STATUS_B64: "{{ ingress_ufw_before.stdout | default('') | b64encode }}"
+  register: ingress_ufw_before_gate
+  changed_when: false
+
+- name: Refuse to open HTTP unless UFW state is canonical
+  ansible.builtin.assert:
+    that:
+      - (ingress_ufw_before_gate.stdout | from_json).active
+      - (ingress_ufw_before_gate.stdout | from_json).default_deny
+      - (ingress_ufw_before_gate.stdout | from_json).ssh_allowed
+      - not (ingress_ufw_before_gate.stdout | from_json).forbidden_rule
+      - not (ingress_ufw_before_gate.stdout | from_json).parse_error
+      - not (ingress_ufw_before_gate.stdout | from_json).nomad_allowed
+      - (ingress_ufw_before_gate.stdout | from_json).http_denied or (ingress_ufw_before_gate.stdout | from_json).http_both_allowed
+    fail_msg: Refusing to open HTTP. UFW must already be active, SSH {{ fleet_ssh_port }} must stay allowed, and Nomad ports must stay closed. This play will not enable UFW.
+
+- name: Prove effective nginx vhosts before opening HTTP
+  ansible.builtin.include_tasks: nginx-vhost-gate.yml
+
+- name: Allow public HTTP and HTTPS only
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: tcp
+    from_ip: 0.0.0.0/0
+    comment: "{{ item.comment }}"
+  loop:
+    - { port: "80", comment: "{{ ingress_ufw_http_comment }}" }
+    - { port: "443", comment: "{{ ingress_ufw_https_comment }}" }
+
+- name: Confirm HTTP is open and Nomad control ports are not
+  ansible.builtin.command:
+    argv: [ufw, status, verbose]
+  register: ingress_ufw_after
+  changed_when: false
+
+- name: Classify firewall after HTTP allow rules
+  ansible.builtin.script: >-
+    ufw-http-gate.py
+    --ssh-port {{ fleet_ssh_port | int }}
+    --tailscale-port {{ tailscale_udp_port | default(41641) | int }}
+    --http-comment {{ ingress_ufw_http_comment | quote }}
+    --https-comment {{ ingress_ufw_https_comment | quote }}
+  environment:
+    INGRESS_UFW_STATUS_B64: "{{ ingress_ufw_after.stdout | default('') | b64encode }}"
+  register: ingress_ufw_after_gate
+  changed_when: false
+
+- name: Public firewall gained only the exact named IPv4 allows
+  ansible.builtin.assert:
+    that:
+      - (ingress_ufw_after_gate.stdout | from_json).http_both_allowed
+      - (ingress_ufw_after_gate.stdout | from_json).default_deny
+      - (ingress_ufw_after_gate.stdout | from_json).ssh_allowed
+      - not (ingress_ufw_after_gate.stdout | from_json).forbidden_rule
+      - not (ingress_ufw_after_gate.stdout | from_json).parse_error
+      - not (ingress_ufw_after_gate.stdout | from_json).nomad_allowed
+    fail_msg: UFW does not match the exact named IPv4 allow-list. Nomad ports and IPv6 HTTP must stay closed.

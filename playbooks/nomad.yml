@@ -1,0 +1,11 @@
+---
+# Nomad server (mixed server+client by default, ADR 0003) with ACLs, mutual
+# TLS on RPC and HTTP, gossip encryption and strict client introduction.
+# TLS material and the gossip key come from Ansible Vault.
+- name: Nomad server
+  hosts: nomad_servers
+  serial: 1
+  gather_facts: true
+  roles:
+    - container_runtime
+    - nomad_server

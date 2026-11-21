@@ -1,0 +1,52 @@
+---
+# Bootstrap Nomad ACLs exactly once. The management token is escrowed only on
+# the controller under fleet_secrets_local (mode 0600), never on a fleet host,
+# in git or in a log. Day-to-day work uses the scoped tokens from
+# nomad-acl-tokens.yml instead.
+- name: Bootstrap Nomad ACLs
+  hosts: nomad_servers[0]
+  gather_facts: false
+  vars_files:
+    - vars/nomad-cli.yml
+  tasks:
+    - name: Refuse to bootstrap twice
+      ansible.builtin.stat:
+        path: "{{ nomad_secrets_dir }}/acl-bootstrap.json"
+      delegate_to: localhost
+      become: false
+      register: nomad_boot_escrow
+      failed_when: nomad_boot_escrow.stat.exists
+
+    - name: Bootstrap
+      ansible.builtin.command:
+        argv: [/usr/local/bin/nomad, acl, bootstrap, -json]
+      environment: "{{ nomad_cli_env }}"
+      register: nomad_boot
+      changed_when: nomad_boot.rc == 0
+      failed_when: false
+      no_log: true
+
+    - name: Fail if bootstrap did not succeed
+      ansible.builtin.fail:
+        msg: >-
+          ACL bootstrap failed (rc={{ nomad_boot.rc }}). If this cluster was
+          already bootstrapped, the management token is escrowed elsewhere.
+          Do not reset the bootstrap index without a reason.
+      when: nomad_boot.rc != 0
+
+    - name: Escrow directory on the controller
+      ansible.builtin.file:
+        path: "{{ nomad_secrets_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Escrow bootstrap token on the controller
+      ansible.builtin.copy:
+        content: "{{ nomad_boot.stdout }}"
+        dest: "{{ nomad_secrets_dir }}/acl-bootstrap.json"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true

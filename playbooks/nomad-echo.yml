@@ -1,0 +1,49 @@
+---
+# Run the disposable two-replica echo job with the scoped deployer token and
+# wait for both allocations. The ingress plays proxy to it.
+- name: Run echo service
+  hosts: nomad_servers[0]
+  gather_facts: false
+  vars_files:
+    - vars/nomad-cli.yml
+  tasks:
+    - name: Read deployer token on the controller
+      ansible.builtin.set_fact:
+        nomad_deployer_token: "{{ (lookup('ansible.builtin.file', nomad_token_dir ~ '/deployer.json') | from_json).SecretID }}"
+      no_log: true
+
+    - name: Copy echo job
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/nomad/jobs/echo.nomad.hcl"
+        dest: /var/tmp/echo.nomad.hcl
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Run echo job
+      ansible.builtin.command:
+        argv: [/usr/local/bin/nomad, job, run, /var/tmp/echo.nomad.hcl]
+      environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_deployer_token}) }}"
+      changed_when: true
+
+    - name: Wait for two running allocations
+      ansible.builtin.command:
+        argv: [/usr/local/bin/nomad, job, allocs, -json, echo]
+      environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_deployer_token}) }}"
+      register: echo_allocs
+      retries: 18
+      delay: 5
+      until: >-
+        echo_allocs.stdout | from_json | selectattr('ClientStatus', 'equalto', 'running') | list | length >= 2
+      changed_when: false
+
+    - name: Job status
+      ansible.builtin.command:
+        argv: [/usr/local/bin/nomad, job, status, echo]
+      environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_deployer_token}) }}"
+      register: echo_status
+      changed_when: false
+
+    - name: Show echo status
+      ansible.builtin.debug:
+        msg: "{{ echo_status.stdout_lines }}"

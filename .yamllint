@@ -1,0 +1,23 @@
+---
+extends: default
+
+ignore: |
+  .git/
+  .venv/
+  collections/
+
+rules:
+  # A few Jinja expressions and regexes read better unwrapped.
+  line-length:
+    max: 300
+  truthy:
+    allowed-values: ["true", "false"]
+    check-keys: false
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: false
+  braces:
+    max-spaces-inside: 1
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true

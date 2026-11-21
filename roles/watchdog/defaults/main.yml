@@ -1,0 +1,24 @@
+---
+watchdog_disk_pct: 85
+watchdog_cert_days: 14
+# GPU check: the card name and driver version nvidia-smi must report.
+watchdog_gpu: false
+watchdog_gpu_model: ""
+watchdog_gpu_driver: ""
+# systemd units that must be active.
+watchdog_units: []
+# { name, url, check: status|body, expect }. HTTPS URLs also alert when the
+# certificate expires within watchdog_cert_days.
+watchdog_urls: []
+# { name, path, max_days }: alert when a file (a backup) is missing or stale.
+watchdog_files: []
+# { name, job, image }: exactly one healthy container of a Nomad job.
+watchdog_docker_singletons: []
+watchdog_ntfy_base: https://ntfy.sh
+# The ntfy topic is a bearer secret: anyone who knows it can read and post.
+watchdog_ntfy_topic: "{{ vault_watchdog_ntfy_topic | default('') }}"
+watchdog_conf_dir: /etc/fleet-watchdog
+watchdog_conf: "{{ watchdog_conf_dir }}/watchdog.conf"
+watchdog_topic_dest: "{{ watchdog_conf_dir }}/ntfy.topic"
+watchdog_state_dir: /var/lib/fleet-watchdog
+watchdog_bin: /usr/local/sbin/fleet-watchdog

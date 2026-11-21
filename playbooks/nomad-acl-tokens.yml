@@ -1,0 +1,98 @@
+---
+# Apply the scoped ACL policies in nomad/policies and mint one token per
+# policy. Token secrets are escrowed only on the controller; an existing
+# escrowed token is kept, so re-runs do not mint duplicates.
+- name: Nomad scoped ACL policies and tokens
+  hosts: nomad_servers[0]
+  gather_facts: false
+  vars_files:
+    - vars/nomad-cli.yml
+  vars:
+    nomad_policy_names:
+      - operator
+      - deployer
+      - observer
+      - snapshot
+  tasks:
+    - name: Read management token on the controller
+      ansible.builtin.set_fact:
+        nomad_management_token: "{{ (lookup('ansible.builtin.file', nomad_secrets_dir ~ '/acl-bootstrap.json') | from_json).SecretID }}"
+      no_log: true
+
+    - name: Policy directory
+      ansible.builtin.file:
+        path: /etc/nomad-acl
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+
+    - name: Install policy files
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/nomad/policies/{{ item }}.hcl"
+        dest: "/etc/nomad-acl/{{ item }}.hcl"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ nomad_policy_names }}"
+
+    - name: Apply ACL policies
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/nomad
+          - acl
+          - policy
+          - apply
+          - "{{ item }}"
+          - "/etc/nomad-acl/{{ item }}.hcl"
+      environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_management_token}) }}"
+      loop: "{{ nomad_policy_names }}"
+      changed_when: true
+      no_log: true
+
+    - name: Token directory on the controller
+      ansible.builtin.file:
+        path: "{{ nomad_token_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Find already escrowed tokens
+      ansible.builtin.stat:
+        path: "{{ nomad_token_dir }}/{{ item }}.json"
+      loop: "{{ nomad_policy_names }}"
+      delegate_to: localhost
+      become: false
+      register: nomad_token_files
+
+    - name: Create missing scoped tokens
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/nomad
+          - acl
+          - token
+          - create
+          - "-name={{ item.item }}"
+          - "-policy={{ item.item }}"
+          - -json
+      environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_management_token}) }}"
+      loop: "{{ nomad_token_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: not item.stat.exists
+      register: nomad_tokens
+      changed_when: true
+      no_log: true
+
+    - name: Escrow new tokens on the controller
+      ansible.builtin.copy:
+        content: "{{ item.stdout }}"
+        dest: "{{ nomad_token_dir }}/{{ item.item.item }}.json"
+        mode: "0600"
+      loop: "{{ nomad_tokens.results | selectattr('stdout', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+      delegate_to: localhost
+      become: false
+      no_log: true

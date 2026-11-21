@@ -1,0 +1,26 @@
+---
+nomad_version: "2.0.7"
+# SHA256 of nomad_<version>_linux_amd64.zip from releases.hashicorp.com.
+nomad_linux_amd64_sha256: 4c9b8a0850d6fd9caadbbab09b3e6fdf8b77aa777729543c70c61b85acca68c1
+nomad_region: global
+nomad_tls_dir: /etc/nomad.d/tls
+# PEM material comes from Ansible Vault; nothing is read from the repository.
+nomad_tls_ca_pem: "{{ vault_nomad_tls_ca_pem | default('') }}"
+nomad_tls_agent_cert_pem: "{{ (vault_nomad_tls_agents | default({}))[inventory_hostname].cert_pem | default('') }}"
+nomad_tls_agent_key_pem: "{{ (vault_nomad_tls_agents | default({}))[inventory_hostname].key_pem | default('') }}"
+nomad_bootstrap_expect: 1
+# The server also runs a client (a "mixed" agent, ADR 0003). Set false for a
+# dedicated server.
+nomad_server_client_enabled: true
+nomad_reserved_cpu: 1000
+nomad_reserved_memory: 2048
+# HTTPS API client certificates. true is full mutual TLS on the HTTP API; set
+# false only to let a browser reach the UI with an ACL token and no client
+# certificate. RPC always requires mutual TLS.
+nomad_verify_https_client: true
+nomad_ui_enabled: true
+nomad_gossip_key: "{{ vault_nomad_gossip_key | default('') }}"
+# Strict client introduction (Nomad 2.0): new clients need a one-use JWT.
+nomad_client_introduction_enforcement: strict
+nomad_client_introduction_default_ttl: 15m
+nomad_client_introduction_max_ttl: 1h

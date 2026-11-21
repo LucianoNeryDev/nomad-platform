@@ -1,0 +1,133 @@
+---
+# Raft snapshot with the scoped `snapshot` token, encrypted to the age
+# recipient on the server, plaintext shredded, ciphertext fetched to the
+# controller and stored on a host at another provider.
+#   ansible-playbook playbooks/nomad-snapshot.yml
+- name: Encrypted Nomad Raft snapshot
+  hosts: nomad_servers[0]
+  gather_facts: false
+  vars_files:
+    - vars/nomad-cli.yml
+  vars:
+    snap_dir: /var/tmp/nomad-snapshot
+    snap_plain: "{{ snap_dir }}/nomad-raft.snap"
+    snap_enc: "{{ snap_dir }}/nomad-raft.snap.age"
+    snap_stamp: "{{ lookup('ansible.builtin.pipe', 'date -u +%Y-%m-%dT%H%M%SZ') }}"
+    snap_local_dir: "{{ nomad_secrets_dir }}/snapshots"
+  tasks:
+    - name: Require an age recipient
+      ansible.builtin.assert:
+        that:
+          - fleet_backup_age_recipient is match('^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$')
+        fail_msg: Set fleet_backup_age_recipient to the public age1... recipient.
+
+    - name: Read snapshot token on the controller
+      ansible.builtin.set_fact:
+        nomad_snapshot_token: "{{ (lookup('ansible.builtin.file', nomad_token_dir ~ '/snapshot.json') | from_json).SecretID }}"
+      no_log: true
+
+    - name: Install age
+      ansible.builtin.apt:
+        name: age
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Private work dir
+      ansible.builtin.file:
+        path: "{{ snap_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Save and encrypt, then always shred plaintext
+      block:
+        - name: Save Raft snapshot
+          ansible.builtin.command:
+            argv: [/usr/local/bin/nomad, operator, snapshot, save, "{{ snap_plain }}"]
+          environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_snapshot_token}) }}"
+          changed_when: true
+          no_log: true
+
+        - name: Inspect snapshot
+          ansible.builtin.command:
+            argv: [/usr/local/bin/nomad, operator, snapshot, inspect, "{{ snap_plain }}"]
+          environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_snapshot_token}) }}"
+          changed_when: false
+          no_log: true
+
+        - name: Encrypt snapshot to the age recipient
+          ansible.builtin.command:
+            argv:
+              - age
+              - --encrypt
+              - --recipient
+              - "{{ fleet_backup_age_recipient }}"
+              - --output
+              - "{{ snap_enc }}"
+              - "{{ snap_plain }}"
+          changed_when: true
+      always:
+        - name: Shred plaintext snapshot
+          ansible.builtin.command:
+            argv: [shred, -u, "{{ snap_plain }}"]
+          register: snap_shred
+          changed_when: true
+          failed_when: snap_shred.rc != 0 and 'No such file' not in snap_shred.stderr
+
+    - name: Local snapshot dir on the controller
+      ansible.builtin.file:
+        path: "{{ snap_local_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Fetch ciphertext to the controller
+      ansible.builtin.fetch:
+        src: "{{ snap_enc }}"
+        dest: "{{ snap_local_dir }}/nomad-raft-{{ snap_stamp }}.snap.age"
+        flat: true
+
+    - name: Remove the work dir from the server
+      ansible.builtin.file:
+        path: "{{ snap_dir }}"
+        state: absent
+
+- name: Store the snapshot ciphertext at another provider
+  hosts: nomad_snapshot_stores
+  gather_facts: false
+  vars_files:
+    - vars/nomad-cli.yml
+  vars:
+    snap_local_dir: "{{ nomad_secrets_dir }}/snapshots"
+    snap_store_dir: "{{ fleet_backup_store_dir | default('/var/backups/fleet') }}"
+  tasks:
+    - name: Find local ciphertext
+      ansible.builtin.find:
+        paths: "{{ snap_local_dir }}"
+        patterns: "nomad-raft-*.snap.age"
+      delegate_to: localhost
+      become: false
+      register: snap_found
+
+    - name: Require at least one ciphertext
+      ansible.builtin.assert:
+        that: snap_found.files | length > 0
+
+    - name: Backup dir
+      ansible.builtin.file:
+        path: "{{ snap_store_dir }}"
+        state: directory
+        owner: "{{ fleet_admin_user }}"
+        group: "{{ fleet_admin_user }}"
+        mode: "0750"
+
+    - name: Copy newest ciphertext (no key on this host)
+      ansible.builtin.copy:
+        src: "{{ (snap_found.files | sort(attribute='mtime') | last).path }}"
+        dest: "{{ snap_store_dir }}/nomad-raft.snap.age"
+        owner: "{{ fleet_admin_user }}"
+        group: "{{ fleet_admin_user }}"
+        mode: "0600"

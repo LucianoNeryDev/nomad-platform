@@ -1,0 +1,25 @@
+---
+nomad_version: "2.0.7"
+# SHA256 of nomad_<version>_linux_amd64.zip from releases.hashicorp.com.
+nomad_linux_amd64_sha256: 4c9b8a0850d6fd9caadbbab09b3e6fdf8b77aa777729543c70c61b85acca68c1
+nomad_region: global
+nomad_tls_dir: /etc/nomad.d/tls
+# PEM material comes from Ansible Vault; nothing is read from the repository.
+nomad_tls_ca_pem: "{{ vault_nomad_tls_ca_pem | default('') }}"
+nomad_tls_agent_cert_pem: "{{ (vault_nomad_tls_agents | default({}))[inventory_hostname].cert_pem | default('') }}"
+nomad_tls_agent_key_pem: "{{ (vault_nomad_tls_agents | default({}))[inventory_hostname].key_pem | default('') }}"
+nomad_node_class: general
+# New client identities join ineligible; an operator enables scheduling.
+nomad_default_ineligible: true
+nomad_reserved_cpu: 500
+nomad_reserved_memory: 1024
+nomad_gpu_plugin: false
+nomad_meta_provider: unknown
+nomad_meta_bandwidth: unknown
+nomad_meta_metered: "true"
+nomad_meta_public_ingress: "false"
+nomad_meta_gpu_vendor: none
+nomad_meta_stateful: "false"
+nomad_meta_power: datacenter
+# Private-network addresses of the Nomad servers this client registers with.
+nomad_server_addrs: "{{ groups['nomad_servers'] | map('extract', hostvars, 'nomad_bind_addr') | list }}"

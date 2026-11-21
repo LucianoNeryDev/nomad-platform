@@ -1,0 +1,76 @@
+# Managed by Ansible (roles/nomad_client).
+name       = "{{ fleet_hostname | default(inventory_hostname) }}"
+data_dir   = "/var/lib/nomad"
+bind_addr  = "{{ nomad_bind_addr }}"
+region     = "{{ nomad_region }}"
+datacenter = "{{ nomad_datacenter }}"
+
+advertise {
+  http = "{{ nomad_bind_addr }}"
+  rpc  = "{{ nomad_bind_addr }}"
+  serf = "{{ nomad_bind_addr }}"
+}
+
+server {
+  enabled = false
+}
+
+client {
+  enabled            = true
+  default_ineligible = {{ nomad_default_ineligible | default(false) | ternary('true', 'false') }}
+  servers            = [{% for s in nomad_server_addrs %}"{{ s }}:4647"{{ ", " if not loop.last else "" }}{% endfor %}]
+  node_class         = "{{ nomad_node_class }}"
+  reserved {
+    cpu    = {{ nomad_reserved_cpu | default(500) }}
+    memory = {{ nomad_reserved_memory | default(1024) }}
+{% if nomad_reserved_ports is defined and nomad_reserved_ports %}    reserved_ports = "{{ nomad_reserved_ports }}"
+{% endif %}  }
+  meta {
+    provider        = "{{ nomad_meta_provider }}"
+    arch            = "amd64"
+    bandwidth_class = "{{ nomad_meta_bandwidth }}"
+    metered         = "{{ nomad_meta_metered }}"
+    public_ingress  = "{{ nomad_meta_public_ingress }}"
+    gpu_vendor      = "{{ nomad_meta_gpu_vendor }}"
+    stateful_allowed = "{{ nomad_meta_stateful }}"
+    power_class     = "{{ nomad_meta_power }}"
+  }
+  host_network "overlay" {
+    interface = "tailscale0"
+  }
+  options {
+    "driver.raw_exec.enable" = "0"
+  }
+}
+
+tls {
+  http                   = true
+  rpc                    = true
+  verify_server_hostname = true
+  verify_https_client    = true
+  ca_file                = "{{ nomad_tls_dir }}/nomad-ca.pem"
+  cert_file              = "{{ nomad_tls_dir }}/agent.pem"
+  key_file               = "{{ nomad_tls_dir }}/agent-key.pem"
+}
+
+acl {
+  enabled = true
+}
+
+ui {
+  enabled = false
+}
+
+plugin_dir = "/opt/nomad/plugins"
+
+{% if nomad_gpu_plugin | bool %}
+# Requires the nomad-device-nvidia binary in plugin_dir; not installed here.
+plugin "nomad-device-nvidia" {
+  config {
+    enabled            = true
+    fingerprint_period = "1m"
+  }
+}
+{% endif %}
+
+disable_update_check = true

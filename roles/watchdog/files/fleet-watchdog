@@ -1,0 +1,197 @@
+#!/bin/bash
+# Cross-provider public-plane watchdog (ADR 0006). Runs from a systemd timer on
+# hosts at different providers, so an alert still leaves when one provider or
+# the whole Nomad cluster is down. The topic file is 0600; never log it.
+set -euo pipefail
+
+CONF=${FLEET_WATCHDOG_CONF:-/etc/fleet-watchdog/watchdog.conf}
+TOPIC_FILE=${FLEET_WATCHDOG_TOPIC_FILE:-/etc/fleet-watchdog/ntfy.topic}
+STATE=${FLEET_WATCHDOG_STATE:-/var/lib/fleet-watchdog}
+NTFY_BASE=https://ntfy.sh
+
+mkdir -p "$STATE"
+chmod 700 "$STATE"
+
+topic=$(cat "$TOPIC_FILE")
+fail=0
+msgs=()
+
+notify() {
+  curl -fsS --max-time 15 \
+    -H "Title: fleet ${HOSTNAME}" \
+    -d "$1" \
+    "${NTFY_BASE}/${topic}" >/dev/null || true
+}
+
+remember() {
+  local name=$1 ok=$2
+  local f="$STATE/${name}.fails"
+  if [[ $ok -eq 1 ]]; then
+    if [[ -f $f ]]; then
+      msgs+=("recovered: $name")
+      rm -f "$f"
+    fi
+    return
+  fi
+  fail=1
+  local n=0
+  [[ -f $f ]] && n=$(cat "$f")
+  n=$((n + 1))
+  echo "$n" >"$f"
+  if [[ $n -eq 1 || $((n % 6)) -eq 0 ]]; then
+    msgs+=("FAIL $name (x$n)")
+  fi
+}
+
+check_url() {
+  local name=$1 url=$2 kind=$3 expect=$4
+  local host code body tmp
+  host=${url#https://}
+  host=${host#http://}
+  host=${host%%/*}
+  tmp=$(mktemp)
+  code=$(curl -sS --max-time 20 -o "$tmp" -w '%{http_code}' "$url" || echo 000)
+  body=$(cat "$tmp" || true)
+  rm -f "$tmp"
+  if [[ $kind == status ]]; then
+    if [[ $code == "$expect" ]]; then remember "$name" 1; else remember "$name" 0; fi
+  else
+    if [[ $code == 200 && $body == *"$expect"* ]]; then remember "$name" 1; else remember "$name" 0; fi
+  fi
+  if [[ $url == https://* ]]; then
+    local end end_s now limit
+    end=$(echo | openssl s_client -servername "$host" -connect "${host}:443" 2>/dev/null \
+      | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || true)
+    if [[ -z $end ]]; then
+      remember "cert-$name" 0
+    else
+      end_s=$(date -d "$end" +%s)
+      now=$(date +%s)
+      limit=$((now + CERT_DAYS * 86400))
+      if [[ $end_s -gt $limit ]]; then remember "cert-$name" 1; else remember "cert-$name" 0; fi
+    fi
+  fi
+}
+
+check_docker_singleton() {
+  local name=$1 job=$2 image=$3
+  local container
+
+  if ! container=$(timeout 30s python3 - "$job" "$image" 2>/dev/null <<'PY'
+import json
+import subprocess
+import sys
+
+job, image = sys.argv[1:]
+label = "com.hashicorp.nomad.job_name=" + job
+ids = subprocess.run(
+    ["docker", "ps", "-q", "--filter", "label=" + label],
+    check=True,
+    capture_output=True,
+    text=True,
+    timeout=10,
+).stdout.split()
+if len(ids) != 1:
+    raise RuntimeError("expected exactly one matching container")
+
+info = json.loads(subprocess.check_output(
+    ["docker", "inspect", ids[0]], text=True, timeout=10
+))[0]
+config = info.get("Config") or {}
+state = info.get("State") or {}
+labels = config.get("Labels") or {}
+health = state.get("Health") or {}
+
+assert labels.get("com.hashicorp.nomad.job_name") == job
+assert config.get("Image") == image
+assert state.get("Running") is True
+assert state.get("Paused") is False
+assert health.get("Status") == "healthy"
+print(ids[0])
+PY
+  ); then
+    remember "docker-$name" 0
+    return
+  fi
+
+  remember "docker-$name" 1
+}
+
+DISK_PCT=85
+CERT_DAYS=14
+GPU=no
+GPU_MODEL=
+GPU_DRIVER=
+units=()
+urls=()
+files=()
+docker_singleton_names=()
+docker_singleton_jobs=()
+docker_singleton_images=()
+
+while read -r kind a b c d; do
+  [[ -z ${kind:-} || $kind == \#* ]] && continue
+  case $kind in
+    DISK_PCT) DISK_PCT=$a ;;
+    CERT_DAYS) CERT_DAYS=$a ;;
+    GPU) GPU=$a ;;
+    GPU_MODEL) GPU_MODEL="$a${b:+ $b}${c:+ $c}${d:+ $d}" ;;
+    GPU_DRIVER) GPU_DRIVER=$a ;;
+    NTFY_BASE) NTFY_BASE=$a ;;
+    UNIT) units+=("$a") ;;
+    URL) urls+=("$a $b $c $d") ;;
+    FILE) files+=("$a $b $c") ;;
+    DOCKER_SINGLETON) docker_singleton_names+=("$a"); docker_singleton_jobs+=("$b"); docker_singleton_images+=("$c") ;;
+  esac
+done <"$CONF"
+
+used=$(df -P / | awk 'NR==2 {gsub("%","",$5); print $5}')
+if [[ ${used:-100} -lt $DISK_PCT ]]; then remember disk 1; else remember disk 0; fi
+
+for u in "${units[@]+"${units[@]}"}"; do
+  if systemctl is-active --quiet "$u"; then remember "unit-$u" 1; else remember "unit-$u" 0; fi
+done
+
+if [[ $GPU == yes ]]; then
+  # The expected card and driver come from the config: a silent driver
+  # upgrade or a card that drops off the bus both alert.
+  if nvidia-smi -L 2>/dev/null | grep -qF -- "$GPU_MODEL" \
+    && nvidia-smi 2>/dev/null | grep -qF -- "$GPU_DRIVER"; then
+    remember gpu 1
+  else
+    remember gpu 0
+  fi
+fi
+
+for line in "${urls[@]+"${urls[@]}"}"; do
+  # shellcheck disable=SC2086
+  set -- $line
+  check_url "$1" "$2" "$3" "$4"
+done
+
+now=$(date +%s)
+for line in "${files[@]+"${files[@]}"}"; do
+  # shellcheck disable=SC2086
+  set -- $line
+  name=$1 path=$2 max_days=$3
+  if [[ ! -f $path ]]; then
+    remember "file-$name" 0
+    continue
+  fi
+  mtime=$(stat -c %Y "$path")
+  age=$(( (now - mtime) / 86400 ))
+  if [[ $age -le $max_days ]]; then remember "file-$name" 1; else remember "file-$name" 0; fi
+done
+
+for i in "${!docker_singleton_names[@]}"; do
+  check_docker_singleton "${docker_singleton_names[$i]}" \
+    "${docker_singleton_jobs[$i]}" "${docker_singleton_images[$i]}"
+done
+
+if [[ ${#msgs[@]} -gt 0 ]]; then
+  payload=$(printf '%s\n' "${msgs[@]}")
+  logger -t fleet-watchdog "$payload" || true
+  notify "$payload"
+fi
+
+exit "$fail"

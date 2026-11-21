@@ -1,0 +1,11 @@
+---
+# Install the recurring backup *collector* on the off-provider store, with
+# every timer disabled. Does not generate credentials, capture or collect.
+- name: Install disabled recurring Headscale collector fixtures
+  hosts: headscale_backup_stores[0]
+  gather_facts: true
+  become: true
+  vars:
+    headscale_recurring_side: collector
+  roles:
+    - headscale_recurring_backup

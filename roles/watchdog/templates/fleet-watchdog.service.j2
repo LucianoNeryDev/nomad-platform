@@ -1,0 +1,9 @@
+[Unit]
+Description=Fleet public-plane watchdog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ watchdog_bin }}
+Nice=10

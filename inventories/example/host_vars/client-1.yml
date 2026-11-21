@@ -1,0 +1,19 @@
+---
+ansible_host: 203.0.113.20
+fleet_hostname: client-1
+nomad_bind_addr: 100.64.100.12  # example tailnet address
+nomad_datacenter: dc-a
+nomad_node_class: general
+nomad_reserved_cpu: 1500
+nomad_reserved_memory: 3072
+# Docker CE is installed from Docker's repository (rootless CI needs it).
+container_runtime_manage_docker: false
+nomad_meta_provider: provider-b
+nomad_meta_bandwidth: fast-metered
+nomad_meta_metered: "true"
+nomad_meta_public_ingress: "false"
+nomad_meta_gpu_vendor: none
+nomad_meta_stateful: "false"
+nomad_meta_power: datacenter
+tailscale_tags:
+  - tag:nomad-client

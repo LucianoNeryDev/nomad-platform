@@ -1,0 +1,14 @@
+---
+# Fail closed before public HTTP is opened. Wrong or missing body stops the play.
+- name: Fail closed if local echo is absent
+  ansible.builtin.uri:
+    url: "http://{{ item }}/"
+    return_content: true
+    status_code: 200
+    timeout: 5
+  loop: "{{ ingress_echo_upstreams }}"
+  register: ingress_local_echo
+  changed_when: false
+  failed_when: >-
+    (ingress_local_echo.status | default(0) | int) != 200
+    or (ingress_local_echo.content | default('') | trim) != (ingress_echo_expect_body | trim)

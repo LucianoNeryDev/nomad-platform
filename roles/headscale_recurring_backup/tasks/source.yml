@@ -1,0 +1,122 @@
+---
+- name: Create ciphertext-read group only
+  ansible.builtin.group:
+    name: hsbackup-read
+    system: true
+
+- name: Add the existing admin user to the ciphertext group without altering login policy
+  ansible.builtin.user:
+    name: "{{ headscale_recurring_reader_user }}"
+    groups: hsbackup-read
+    append: true
+
+- name: Create separate root-controlled source namespace, never below legacy parent
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/headscale-backup, group: hsbackup-read, mode: '0750'}
+    - {path: /etc/headscale-backup/source, group: root, mode: '0700'}
+    - {path: /var/lib/headscale-backup-source, group: hsbackup-read, mode: '0750'}
+    - {path: /var/lib/headscale-backup-source/generations, group: hsbackup-read, mode: '0750'}
+    - {path: /var/lib/headscale-backup-source/staging, group: hsbackup-read, mode: '2700'}
+    - {path: /var/lib/headscale-backup-source/state, group: root, mode: '0700'}
+    - {path: /var/lib/headscale-backup-source/locks, group: root, mode: '0700'}
+    - {path: /var/lib/headscale-backup-source/reader-slots, group: hsbackup-read, mode: '0750'}
+
+- name: Install immutable source configuration
+  ansible.builtin.template:
+    src: source.json.j2
+    dest: /etc/headscale-backup/source/source.json
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Install ciphertext-only reader configuration
+  ansible.builtin.template:
+    src: reader.json.j2
+    dest: /etc/headscale-backup/reader.json
+    owner: root
+    group: hsbackup-read
+    mode: '0640'
+
+- name: Precreate reader slots, never writable by the reader user
+  ansible.builtin.copy:
+    content: ''
+    dest: "/var/lib/headscale-backup-source/reader-slots/slot-{{ item }}.lock"
+    owner: root
+    group: hsbackup-read
+    mode: '0640'
+    force: false
+  loop: [0, 1, 2, 3]
+
+- name: Precreate producer serialization lock
+  ansible.builtin.copy:
+    content: ''
+    dest: /var/lib/headscale-backup-source/locks/producer.lock
+    owner: root
+    group: root
+    mode: '0600'
+    force: false
+
+- name: Initialize durable source state once, never reset
+  ansible.builtin.include_tasks: initialize.yml
+  vars:
+    recurring_state_path: /var/lib/headscale-backup-source/state
+    recurring_state_group: root
+    recurring_state_owner: root
+    recurring_state_name: producer.json
+
+- name: Inspect existing administrator authorized keys without changing policy
+  ansible.builtin.stat:
+    path: "{{ headscale_recurring_reader_authorized_keys }}"
+    follow: false
+  register: recurring_admin_keys
+
+- name: Require existing secure authorized-key file
+  ansible.builtin.assert:
+    that:
+      - recurring_admin_keys.stat.exists
+      - recurring_admin_keys.stat.isreg
+      - not recurring_admin_keys.stat.islnk
+      - recurring_admin_keys.stat.pw_name == headscale_recurring_reader_user
+      - recurring_admin_keys.stat.mode == '0600'
+
+- name: Read existing entries for preservation assertion
+  ansible.builtin.slurp:
+    src: "{{ headscale_recurring_reader_authorized_keys }}"
+  register: recurring_keys_before
+  no_log: true
+
+- name: Define new dedicated forced-command entry
+  ansible.builtin.set_fact:
+    recurring_reader_key_line: >-
+      restrict,from="{{ headscale_recurring_collector_egress }}",command="/usr/bin/python3 -I /usr/local/libexec/headscale-backup reader",no-pty,no-agent-forwarding,no-port-forwarding,no-X11-forwarding,no-user-rc {{ headscale_recurring_collector_public_key }}
+  no_log: true
+
+- name: Reject already installed dedicated key with different restrictions
+  ansible.builtin.assert:
+    that: headscale_recurring_collector_public_key not in (recurring_keys_before.content | b64decode) or recurring_reader_key_line in (recurring_keys_before.content | b64decode).splitlines()
+  no_log: true
+
+- name: Append restricted dedicated entry only, no shell or sudo permission
+  ansible.builtin.lineinfile:
+    path: "{{ headscale_recurring_reader_authorized_keys }}"
+    line: "{{ recurring_reader_key_line }}"
+    state: present
+    create: false
+  no_log: true
+
+- name: Verify every previous administrator entry remains
+  ansible.builtin.slurp:
+    src: "{{ headscale_recurring_reader_authorized_keys }}"
+  register: recurring_keys_after
+  no_log: true
+
+- name: Assert previous entries byte-preserved line for line
+  ansible.builtin.assert:
+    that: (recurring_keys_before.content | b64decode).splitlines() | difference((recurring_keys_after.content | b64decode).splitlines()) | length == 0
+  no_log: true

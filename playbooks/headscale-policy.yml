@@ -1,0 +1,23 @@
+---
+# Install headscale/policy.hujson after `headscale policy check` accepts it,
+# keep a backup of the previous file, and reload Headscale.
+- name: Install Headscale policy and reload
+  hosts: headscale_servers
+  gather_facts: false
+  tasks:
+    - name: Install policy
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/headscale/policy.hujson"
+        dest: /etc/headscale/policy.hujson
+        owner: headscale
+        group: headscale
+        mode: "0640"
+        validate: /usr/bin/headscale policy check --file %s
+        backup: true
+      notify: Reload headscale
+
+  handlers:
+    - name: Reload headscale
+      ansible.builtin.systemd:
+        name: headscale
+        state: reloaded

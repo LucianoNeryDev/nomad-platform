@@ -1,0 +1,21 @@
+# Managed by Ansible (roles/watchdog). One setting per line: KEY value...
+DISK_PCT {{ watchdog_disk_pct }}
+CERT_DAYS {{ watchdog_cert_days }}
+NTFY_BASE {{ watchdog_ntfy_base }}
+GPU {{ 'yes' if watchdog_gpu | bool else 'no' }}
+{% if watchdog_gpu | bool %}
+GPU_MODEL {{ watchdog_gpu_model }}
+GPU_DRIVER {{ watchdog_gpu_driver }}
+{% endif %}
+{% for u in watchdog_units %}
+UNIT {{ u }}
+{% endfor %}
+{% for u in watchdog_urls %}
+URL {{ u.name }} {{ u.url }} {{ u.check }} {{ u.expect }}
+{% endfor %}
+{% for f in watchdog_files %}
+FILE {{ f.name }} {{ f.path }} {{ f.max_days }}
+{% endfor %}
+{% for c in watchdog_docker_singletons %}
+DOCKER_SINGLETON {{ c.name }} {{ c.job }} {{ c.image }}
+{% endfor %}

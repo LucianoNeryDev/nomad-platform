@@ -1,0 +1,23 @@
+---
+headscale_recurring_apply_confirm: ""
+headscale_recurring_activation_enabled: false
+headscale_recurring_admission: {}
+headscale_recurring_dependency_sha256: {}
+headscale_recurring_stream_id: ""
+headscale_recurring_recipient: ""
+headscale_recurring_recipient_sha256: ""
+headscale_recurring_source_address: ""
+headscale_recurring_source_host_key_sha256: ""
+headscale_recurring_source_known_hosts_src: ""
+headscale_recurring_collector_identity_src: ""
+headscale_recurring_collector_public_key: ""
+headscale_recurring_collector_egress: ""
+# The one host that runs Headscale (source) and the one off-provider host that
+# pulls ciphertext (collector). The role refuses any other target.
+headscale_recurring_source_host: "{{ groups['headscale_servers'] | first }}"
+headscale_recurring_collector_host: "{{ groups['headscale_backup_stores'] | first }}"
+# The collector logs in as this existing user, restricted to a forced command.
+headscale_recurring_reader_user: "{{ fleet_admin_user | default('deploy') }}"
+headscale_recurring_reader_authorized_keys: "/home/{{ headscale_recurring_reader_user }}/.ssh/authorized_keys"
+# SSH port of the source host as the collector reaches it.
+headscale_recurring_source_port: "{{ hostvars[headscale_recurring_source_host].fleet_ssh_port | default(22) }}"

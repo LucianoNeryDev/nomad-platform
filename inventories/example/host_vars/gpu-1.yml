@@ -1,0 +1,28 @@
+---
+# Home node behind NAT: reachable from outside over IPv6 only.
+ansible_host: "2001:db8:50::50"
+fleet_hostname: gpu-1
+nomad_bind_addr: 100.64.100.14  # example tailnet address
+nomad_datacenter: home
+nomad_node_class: gpu
+nomad_reserved_cpu: 2000
+nomad_reserved_memory: 4096
+nomad_meta_provider: home
+nomad_meta_bandwidth: limited-unmetered
+nomad_meta_metered: "false"
+nomad_meta_public_ingress: "false"
+nomad_meta_gpu_vendor: nvidia
+nomad_meta_stateful: "false"
+nomad_meta_power: residential
+# The NVIDIA device plugin binary is not installed by these roles; enable once
+# it is in /opt/nomad/plugins.
+nomad_gpu_plugin: false
+tailscale_tags:
+  - tag:nomad-client
+watchdog_gpu: true
+watchdog_gpu_model: "Example GPU Model"
+watchdog_gpu_driver: "000.00.00"
+watchdog_units: [nomad, tailscaled]
+watchdog_urls:
+  - { name: headscale, url: "https://headscale.example.com/health", check: status, expect: "200" }
+  - { name: echo, url: "https://echo.example.com/", check: body, expect: nomad-platform-echo }

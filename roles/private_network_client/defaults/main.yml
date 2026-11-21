@@ -1,0 +1,7 @@
+---
+tailscale_version: "1.102.3"
+tailscale_login_server: "https://{{ headscale_public_hostname }}"
+tailscale_accept_dns: false
+tailscale_udp_port: 41641
+tailscale_tags: []
+tailscale_authkey: ""

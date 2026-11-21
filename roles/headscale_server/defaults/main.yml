@@ -1,0 +1,16 @@
+---
+headscale_version: "0.29.3"
+headscale_arch: amd64
+headscale_deb_dir: /var/cache/headscale
+headscale_deb_filename: "headscale_{{ headscale_version }}_linux_{{ headscale_arch }}.deb"
+headscale_deb_url: "https://github.com/juanfont/headscale/releases/download/v{{ headscale_version }}/{{ headscale_deb_filename }}"
+headscale_deb_path: "{{ headscale_deb_dir }}/{{ headscale_deb_filename }}"
+headscale_config_dir: /etc/headscale
+headscale_data_dir: /var/lib/headscale
+headscale_acme_webroot: /var/www/headscale-acme
+headscale_nginx_site: /etc/nginx/sites-available/headscale
+headscale_listen_addr: 127.0.0.1:8080
+headscale_metrics_listen_addr: 127.0.0.1:9090
+headscale_grpc_listen_addr: 127.0.0.1:50443
+headscale_magic_dns: false
+headscale_magic_dns_base: fleet.internal

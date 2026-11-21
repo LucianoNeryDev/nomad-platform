@@ -1,0 +1,32 @@
+---
+ingress_acme_webroot: /var/www/acme
+ingress_sites_available: /etc/nginx/sites-available
+ingress_sites_enabled: /etc/nginx/sites-enabled
+ingress_backends_dir: /etc/nginx/backends.d
+# Empty: install only nginx with the default-deny site and no named vhost.
+ingress_public_hostname: ""
+ingress_acme_email: admin@example.com
+# host:port pairs on the private network that serve the echo workload.
+ingress_echo_upstreams: []
+ingress_echo_expect_body: nomad-platform-echo
+# The production name lives on exactly one inventory host. A node-local canary
+# uses a different name on a different host (ADR 0007). The role refuses to
+# install either name anywhere else.
+ingress_production_hostname: echo.example.com
+ingress_production_inventory_host: server-1
+ingress_canary_hostname: echo-edge.example.com
+ingress_canary_inventory_host: edge-1
+ingress_canary_upstream: 100.64.100.13:8088
+# Dual-stack listeners by default. Accepting a published AAAA still requires
+# ingress_allow_aaaa and an exact ingress_expected_ipv6.
+ingress_listen_ipv6: true
+ingress_allow_aaaa: false
+ingress_expected_ipv4: "{{ ansible_host }}"
+ingress_expected_ipv6: ""
+ingress_require_local_upstream: false
+# true: this role opens 80/443 itself, after the UFW and vhost gates pass.
+# false: 80/443 come from fleet_ufw_allow (the hardening role).
+ingress_open_public_http: false
+ingress_smoke: false
+ingress_ufw_http_comment: ingress-http
+ingress_ufw_https_comment: ingress-https

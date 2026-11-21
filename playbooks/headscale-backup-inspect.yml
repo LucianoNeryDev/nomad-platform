@@ -1,0 +1,93 @@
+---
+# Restore drill for the one-shot Headscale backup, on the operator workstation
+# only. Decrypts the newest ciphertext with the age identity, checks SQLite
+# integrity, the node table and the noise key, then shreds the plaintext.
+# It never restores onto the live Headscale host.
+#   ansible-playbook playbooks/headscale-backup-inspect.yml
+- name: Inspect Headscale backup off-host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    hs_local_dir: "{{ fleet_secrets_local }}/headscale/backups"
+    hs_identity: "{{ fleet_backup_age_identity_file }}"
+  tasks:
+    - name: Find local ciphertext
+      ansible.builtin.find:
+        paths: "{{ hs_local_dir }}"
+        patterns: "headscale-*.tgz.age"
+      register: hs_found
+
+    - name: Require ciphertext and the age identity
+      ansible.builtin.assert:
+        that:
+          - hs_found.files | length > 0
+          - hs_identity is file
+        fail_msg: Need headscale-*.tgz.age in {{ hs_local_dir }} and the identity at {{ hs_identity }}.
+
+    - name: Private scratch dir
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: headscale-inspect-
+      register: hs_plain
+
+    - name: Inspect, then always shred plaintext
+      block:
+        - name: Decrypt
+          ansible.builtin.command:
+            argv:
+              - age
+              - --decrypt
+              - --identity
+              - "{{ hs_identity }}"
+              - --output
+              - "{{ hs_plain.path }}/headscale.tgz"
+              - "{{ (hs_found.files | sort(attribute='mtime') | last).path }}"
+          changed_when: false
+          no_log: true
+
+        - name: Extract
+          ansible.builtin.unarchive:
+            src: "{{ hs_plain.path }}/headscale.tgz"
+            dest: "{{ hs_plain.path }}"
+            remote_src: true
+          no_log: true
+
+        - name: SQLite integrity
+          ansible.builtin.command:
+            argv: [sqlite3, "{{ hs_plain.path }}/db.sqlite", "PRAGMA integrity_check;"]
+          register: hs_integrity
+          changed_when: false
+          failed_when: hs_integrity.stdout | trim != 'ok'
+
+        - name: Node count
+          ansible.builtin.command:
+            argv: [sqlite3, "{{ hs_plain.path }}/db.sqlite", "SELECT COUNT(*) FROM nodes;"]
+          register: hs_nodes
+          changed_when: false
+          failed_when: hs_nodes.rc != 0 or (hs_nodes.stdout | trim | int) < 1
+
+        - name: Noise key present and non-empty
+          ansible.builtin.stat:
+            path: "{{ hs_plain.path }}/noise_private.key"
+          register: hs_noise
+          failed_when: not hs_noise.stat.exists or hs_noise.stat.size == 0
+
+        - name: Show drill result
+          ansible.builtin.debug:
+            msg:
+              source: "{{ (hs_found.files | sort(attribute='mtime') | last).path | basename }}"
+              integrity: "{{ hs_integrity.stdout | trim }}"
+              nodes: "{{ hs_nodes.stdout | trim }}"
+              noise_key: "{{ hs_noise.stat.exists }}"
+      always:
+        - name: Shred plaintext
+          ansible.builtin.shell: |
+            set -euo pipefail
+            find '{{ hs_plain.path }}' -type f -exec shred -u {} +
+            rm -rf '{{ hs_plain.path }}'
+          args:
+            executable: /bin/bash
+          changed_when: true
+          no_log: true

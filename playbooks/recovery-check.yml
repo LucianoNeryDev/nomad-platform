@@ -1,0 +1,31 @@
+---
+# Cheap public-plane sanity check from the controller after a recovery: every
+# listed URL answers as expected and every public edge's bare IP stays closed.
+# Restores nothing.
+- name: Recovery check
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Public endpoints answer
+      ansible.builtin.uri:
+        url: "{{ item.url }}"
+        return_content: true
+        timeout: 20
+        status_code: "{{ item.status | default(200) }}"
+      loop: "{{ recovery_check_urls }}"
+      loop_control:
+        label: "{{ item.url }}"
+      register: recovery_urls
+      failed_when: >-
+        recovery_urls.status != (item.status | default(200) | int)
+        or (item.body is defined and item.body not in (recovery_urls.content | default('')))
+
+    - name: Bare public IPs of the edges serve nothing
+      ansible.builtin.command:
+        argv: [curl, -sS, --max-time, "8", "http://{{ hostvars[item].ansible_host }}/"]
+      loop: "{{ groups['public_edges'] }}"
+      register: recovery_bare
+      changed_when: false
+      failed_when: recovery_bare.rc == 0

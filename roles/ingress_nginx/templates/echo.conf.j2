@@ -1,0 +1,56 @@
+upstream echo_overlay {
+{% for u in ingress_echo_upstreams %}
+  server {{ u }};
+{% endfor %}
+}
+
+server {
+  listen 80;
+{% if ingress_listen_ipv6 | default(true) | bool %}
+  listen [::]:80;
+{% endif %}
+  server_name {{ ingress_public_hostname }};
+
+  location ^~ /.well-known/acme-challenge/ {
+    root {{ ingress_acme_webroot }};
+    default_type text/plain;
+  }
+
+{% if ingress_have_cert | default(false) | bool %}
+  location / {
+    return 301 https://$host$request_uri;
+  }
+{% else %}
+  location / {
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_pass http://echo_overlay;
+  }
+{% endif %}
+}
+
+{% if ingress_have_cert | default(false) | bool %}
+server {
+  listen 443 ssl;
+{% if ingress_listen_ipv6 | default(true) | bool %}
+  listen [::]:443 ssl;
+{% endif %}
+  server_name {{ ingress_public_hostname }};
+
+  ssl_certificate     /etc/letsencrypt/live/{{ ingress_public_hostname }}/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/{{ ingress_public_hostname }}/privkey.pem;
+  ssl_protocols       TLSv1.2 TLSv1.3;
+
+  location / {
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_pass http://echo_overlay;
+  }
+}
+{% endif %}

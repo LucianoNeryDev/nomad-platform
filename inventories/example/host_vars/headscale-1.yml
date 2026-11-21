@@ -1,0 +1,14 @@
+---
+ansible_host: 192.0.2.40
+fleet_hostname: headscale-1
+headscale_public_ipv4: 192.0.2.40
+headscale_public_ipv6: "2001:db8:40::40"
+# Headscale serves its own HTTPS endpoint; no Nomad, no tailnet membership.
+fleet_ufw_allow:
+  - { port: "{{ fleet_ssh_port | string }}", proto: tcp, comment: ssh }
+  - { port: "80", proto: tcp, comment: http }
+  - { port: "443", proto: tcp, comment: https }
+watchdog_units: [headscale, nginx]
+watchdog_urls:
+  - { name: echo, url: "https://echo.example.com/", check: body, expect: nomad-platform-echo }
+  - { name: app, url: "https://app.example.com/ready", check: status, expect: "200" }

@@ -1,0 +1,147 @@
+---
+# --resolve forces each check at this host. When this host is not the production
+# host, a successful response for the production name fails the play.
+- name: Certificate must exist before smoke
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ ingress_public_hostname }}/fullchain.pem"
+  register: ingress_smoke_cert
+
+- name: Refuse to smoke without a local certificate
+  ansible.builtin.assert:
+    that:
+      - ingress_smoke_cert.stat.exists
+    fail_msg: HTTP-01 did not leave a certificate on this host. Not probing.
+
+- name: Echo vhost must not name the production hostname off its host
+  when: inventory_hostname != ingress_production_inventory_host
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -F
+      - server_name
+      - "{{ ingress_backends_dir }}/echo.conf"
+  register: ingress_echo_names
+  changed_when: false
+  failed_when: >-
+    ingress_echo_names.rc != 0
+    or ingress_production_hostname in (ingress_echo_names.stdout | default(''))
+    or ingress_public_hostname not in (ingress_echo_names.stdout | default(''))
+
+- name: Smoke this vhost on loopback via --resolve
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --fail
+      - --silent
+      - --show-error
+      - --max-time
+      - "15"
+      - --resolve
+      - "{{ ingress_public_hostname }}:443:127.0.0.1"
+      - "https://{{ ingress_public_hostname }}/"
+  register: ingress_smoke_loopback
+  changed_when: false
+  failed_when: >-
+    ingress_smoke_loopback.rc != 0
+    or (ingress_smoke_loopback.stdout | default('') | trim) != (ingress_echo_expect_body | trim)
+
+- name: Smoke this vhost on its public IPv4 via --resolve
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --fail
+      - --silent
+      - --show-error
+      - --max-time
+      - "15"
+      - --resolve
+      - "{{ ingress_public_hostname }}:443:{{ ingress_expected_ipv4 | default(ansible_host) }}"
+      - "https://{{ ingress_public_hostname }}/"
+  register: ingress_smoke_public
+  changed_when: false
+  failed_when: >-
+    ingress_smoke_public.rc != 0
+    or (ingress_smoke_public.stdout | default('') | trim) != (ingress_echo_expect_body | trim)
+
+- name: HTTP redirects to this vhost's name
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --show-error
+      - --max-time
+      - "15"
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code} %{redirect_url}"
+      - --resolve
+      - "{{ ingress_public_hostname }}:80:127.0.0.1"
+      - "http://{{ ingress_public_hostname }}/"
+  register: ingress_smoke_http
+  changed_when: false
+  failed_when: >-
+    ingress_smoke_http.rc != 0
+    or '301' not in (ingress_smoke_http.stdout | default(''))
+    or ingress_public_hostname not in (ingress_smoke_http.stdout | default(''))
+
+- name: Production name on this node must not return echo
+  when: inventory_hostname != ingress_production_inventory_host
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --insecure
+      - --silent
+      - --show-error
+      - --max-time
+      - "10"
+      - --write-out
+      - "%{http_code}"
+      - --resolve
+      - "{{ ingress_production_hostname }}:443:127.0.0.1"
+      - "https://{{ ingress_production_hostname }}/"
+  register: ingress_smoke_production_here
+  changed_when: false
+  failed_when: >-
+    ingress_smoke_production_here.rc not in [52, 56]
+    or (ingress_smoke_production_here.stdout | default('')) != '000'
+    or not (
+      (
+        ingress_smoke_production_here.rc == 52
+        and (ingress_smoke_production_here.stderr | default('') | trim) == 'curl: (52) Empty reply from server'
+      )
+      or (
+        ingress_smoke_production_here.rc == 56
+        and (ingress_smoke_production_here.stderr | default('') | trim | regex_search('^curl: \\(56\\) OpenSSL SSL_read: OpenSSL/[0-9.]+: error:0A000126:SSL routines::unexpected eof while reading, errno 0$'))
+      )
+    )
+
+- name: Bare public IP stays default-deny
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --insecure
+      - --silent
+      - --show-error
+      - --max-time
+      - "10"
+      - --write-out
+      - "%{http_code}"
+      - --resolve
+      - "{{ ingress_expected_ipv4 | default(ansible_host) }}:443:127.0.0.1"
+      - "https://{{ ingress_expected_ipv4 | default(ansible_host) }}/"
+  register: ingress_smoke_bare
+  changed_when: false
+  failed_when: >-
+    ingress_smoke_bare.rc not in [52, 56]
+    or (ingress_smoke_bare.stdout | default('')) != '000'
+    or not (
+      (
+        ingress_smoke_bare.rc == 52
+        and (ingress_smoke_bare.stderr | default('') | trim) == 'curl: (52) Empty reply from server'
+      )
+      or (
+        ingress_smoke_bare.rc == 56
+        and (ingress_smoke_bare.stderr | default('') | trim | regex_search('^curl: \\(56\\) OpenSSL SSL_read: OpenSSL/[0-9.]+: error:0A000126:SSL routines::unexpected eof while reading, errno 0$'))
+      )
+    )

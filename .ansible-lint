@@ -1,0 +1,16 @@
+---
+profile: production
+
+exclude_paths:
+  - .git/
+  - .github/
+  - .forgejo/
+  - .venv/
+  - collections/
+  - tests/
+
+# Fleet-wide variables (fleet_*, nomad_*, tailscale_*, ingress_*) are shared
+# across roles and set in inventory, so they cannot all carry one role's
+# prefix.
+skip_list:
+  - var-naming[no-role-prefix]

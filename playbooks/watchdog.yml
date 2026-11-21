@@ -1,0 +1,8 @@
+---
+# Cross-provider public-plane watchdog (ADR 0006). A host systemd timer, not a
+# Nomad job, so it keeps alerting when the scheduler is down.
+- name: Watchdog on hosts at different providers
+  hosts: watchdogs
+  gather_facts: true
+  roles:
+    - watchdog

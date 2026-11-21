@@ -1,0 +1,50 @@
+{
+  // Deny by default. Headscale applies an implicit allow-all when no policy
+  // (or a policy without grants/acls) is loaded, so this file always carries
+  // an explicit grants list: anything not granted below is dropped.
+  //
+  // Example values: replace the admin user and adjust tags and ports to your
+  // fleet. Tags are assigned at enrollment through tagged pre-auth keys
+  // (playbooks/enroll-node.yml reads tailscale_tags from host_vars).
+  "groups": {
+    "group:admin": ["admin@"],
+  },
+  "tagOwners": {
+    "tag:nomad-server": ["group:admin"],
+    "tag:nomad-client": ["group:admin"],
+    "tag:ingress": ["group:admin"],
+    "tag:backup-store": ["group:admin"],
+    "tag:gateway": ["group:admin"],
+    "tag:monitoring": ["group:admin"],
+    "tag:disposable": ["group:admin"],
+  },
+  "grants": [
+    // Administrators: SSH to fleet nodes, the Nomad API on servers.
+    {
+      "src": ["group:admin"],
+      "dst": ["tag:nomad-server", "tag:nomad-client"],
+      "ip": ["tcp:22"],
+    },
+    {
+      "src": ["group:admin"],
+      "dst": ["tag:nomad-server"],
+      "ip": ["tcp:4646"],
+    },
+    // Nomad clients reach the server RPC port only. Serf (4648) stays
+    // server-to-server; there is a single server in the example fleet.
+    {
+      "src": ["tag:nomad-client"],
+      "dst": ["tag:nomad-server"],
+      "ip": ["tcp:4647"],
+    },
+    // Public ingress nodes reach explicitly published workload ports only.
+    {
+      "src": ["tag:ingress"],
+      "dst": ["tag:nomad-client"],
+      "ip": ["tcp:8088"],
+    },
+    // The recurring backup collector pulls ciphertext over SSH from the
+    // Headscale host's public address, not over the tailnet: the Headscale
+    // host stays off its own tailnet (ADR 0002). Nothing to grant here.
+  ],
+}

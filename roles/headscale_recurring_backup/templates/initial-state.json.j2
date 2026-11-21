@@ -1,0 +1,6 @@
+{%- set base = {'version': 1, 'source_id': 'headscale-primary', 'stream_id': headscale_recurring_stream_id, 'last_wall_time': lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ')} -%}
+{%- if headscale_recurring_side == 'source' -%}
+{{ base | combine({'schema': 'headscale-backup-producer-state', 'reserved_sequence': 0, 'published_sequence': 0, 'last_capture_started_at': none}) | to_json(sort_keys=True, separators=[',', ':']) }}
+{% else -%}
+{{ base | combine({'schema': 'headscale-backup-collector-state', 'high_water_sequence': 0, 'latest': none}) | to_json(sort_keys=True, separators=[',', ':']) }}
+{% endif %}

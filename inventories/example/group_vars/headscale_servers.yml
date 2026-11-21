@@ -1,0 +1,8 @@
+---
+headscale_version: "0.29.3"
+headscale_arch: amd64
+# SHA256 of headscale_<version>_linux_amd64.deb from the GitHub release.
+headscale_deb_sha256: 14eccf8d41fd93927ad3fe1fd9e49dbe14d5668a244c4205d940967c442aea0d
+headscale_acme_email: admin@example.com
+headscale_magic_dns: false
+headscale_magic_dns_base: fleet.internal

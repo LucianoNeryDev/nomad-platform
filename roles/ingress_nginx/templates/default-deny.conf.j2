@@ -1,0 +1,30 @@
+# Catch-all. No backend is public unless an explicit file is added
+# under {{ ingress_backends_dir }} and included from a named server.
+# return 444: close the connection with no HTTP response.
+
+include {{ ingress_backends_dir }}/*.conf;
+
+server {
+  listen 80 default_server;
+{% if ingress_listen_ipv6 | default(true) | bool %}
+  listen [::]:80 default_server;
+{% endif %}
+  listen 443 ssl default_server;
+{% if ingress_listen_ipv6 | default(true) | bool %}
+  listen [::]:443 ssl default_server;
+{% endif %}
+  server_name _;
+
+  ssl_certificate     /etc/ssl/certs/ssl-cert-snakeoil.pem;
+  ssl_certificate_key /etc/ssl/private/ssl-cert-snakeoil.key;
+  ssl_protocols       TLSv1.2 TLSv1.3;
+
+  location ^~ /.well-known/acme-challenge/ {
+    root {{ ingress_acme_webroot }};
+    default_type text/plain;
+  }
+
+  location / {
+    return 444;
+  }
+}

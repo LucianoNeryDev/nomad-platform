@@ -1,0 +1,50 @@
+---
+# Mint a one-use, tagged pre-auth key on the Headscale server and enroll one
+# inventory host with it.
+#   ansible-playbook playbooks/enroll-node.yml -e target=<host>
+# The key lives only in this run's memory; it is never written to disk on the
+# controller, to inventory or to git.
+- name: Mint one-use tagged pre-auth key
+  hosts: headscale_servers[0]
+  gather_facts: false
+  tasks:
+    - name: Require target host and tags
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - target in hostvars
+          - target not in groups['headscale_servers']
+          - hostvars[target].tailscale_tags | default([]) | length > 0
+        fail_msg: >-
+          Set -e target=<inventory hostname> and tailscale_tags in that host's
+          host_vars. The Headscale server itself stays off its own tailnet.
+
+    - name: Create pre-auth key for the target's tags
+      ansible.builtin.command:
+        argv:
+          - headscale
+          - preauthkeys
+          - create
+          - --user
+          - "{{ headscale_enroll_user | default('1') }}"
+          - --expiration
+          - 1h
+          - --tags
+          - "{{ hostvars[target].tailscale_tags | join(',') }}"
+      register: enroll_preauth
+      no_log: true
+      changed_when: true
+
+    - name: Keep the key in this host's facts for the next play
+      ansible.builtin.set_fact:
+        enroll_tailscale_authkey: "{{ enroll_preauth.stdout | trim }}"
+      no_log: true
+
+- name: Enroll target node
+  hosts: "{{ target | default('target_is_required') }}"
+  serial: 1
+  gather_facts: true
+  vars:
+    tailscale_authkey: "{{ hostvars[groups['headscale_servers'][0]].enroll_tailscale_authkey }}"
+  roles:
+    - private_network_client

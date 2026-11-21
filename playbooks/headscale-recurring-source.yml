@@ -1,0 +1,11 @@
+---
+# Install the recurring backup *source* side on the Headscale host, with every
+# timer disabled. Activation is a separate, reviewed step (docs/architecture.md).
+- name: Install disabled recurring Headscale source fixtures
+  hosts: headscale_servers[0]
+  gather_facts: true
+  become: true
+  vars:
+    headscale_recurring_side: source
+  roles:
+    - headscale_recurring_backup

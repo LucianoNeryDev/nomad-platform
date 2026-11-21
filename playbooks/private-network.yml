@@ -1,0 +1,24 @@
+---
+# Enroll one Linux node with a one-use key you already minted. The key is a
+# runtime extra-var only; it never enters inventory or git.
+#   ansible-playbook playbooks/private-network.yml -e target=<host> -e tailscale_authkey='...'
+# Prefer enroll-node.yml, which mints a tagged one-use key itself.
+- name: Require a target and a key
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Require target and one-use key
+      ansible.builtin.assert:
+        that:
+          - target is defined
+          - tailscale_authkey | default('') | length > 0
+        fail_msg: Pass -e target=<host> -e tailscale_authkey='...'.
+
+- name: Private network client
+  hosts: "{{ target | default('target_is_required') }}"
+  serial: 1
+  gather_facts: true
+  roles:
+    - private_network_client

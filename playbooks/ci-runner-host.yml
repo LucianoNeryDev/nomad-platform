@@ -1,0 +1,265 @@
+---
+# Host side of Forgejo Actions runners scheduled on Nomad. For each entry in
+# ci_runners: an unprivileged user with its own subordinate ID range and its
+# own rootless Docker daemon, exposed to Nomad as a host volume. The runner
+# itself is nomad/jobs/forgejo-runner.nomad.hcl; CI jobs run in the rootless
+# daemon, never on the host Docker or in a privileged container.
+#
+# Requires Docker CE from Docker's apt repository at exactly ci_docker_version
+# (the rootless extras must match the running engine).
+#   ansible-playbook playbooks/ci-runner-host.yml --check --diff
+#   ansible-playbook playbooks/ci-runner-host.yml
+- name: Forgejo Actions runner hosts
+  hosts: ci_runner_hosts
+  gather_facts: false
+  vars:
+    ci_root: /var/lib/fleet-ci
+  handlers:
+    - name: Restart nomad
+      ansible.builtin.systemd:
+        name: nomad
+        state: restarted
+  tasks:
+    - name: Require runners and their registration tokens
+      ansible.builtin.assert:
+        that:
+          - ci_runners | length > 0
+          - ci_runners | map(attribute='name') | difference((vault_forgejo_runner_tokens | default({})).keys() | list) | length == 0
+        fail_msg: Define ci_runners and a vault_forgejo_runner_tokens entry for each runner name.
+
+    - name: Installed docker-ce version
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, "-f=${Version}", docker-ce]
+      register: dockerce
+      changed_when: false
+
+    - name: Refuse unless rootless extras can match the running engine
+      ansible.builtin.assert:
+        that: dockerce.stdout == ci_docker_version
+
+    - name: Dry-run the package install
+      ansible.builtin.command:
+        argv: [apt-get, -s, install, --no-install-recommends, uidmap, slirp4netns, "docker-ce-rootless-extras={{ ci_docker_version }}"]
+      register: aptsim
+      changed_when: false
+      check_mode: false
+
+    # "Inst pkg [oldver] (newver ...)" means an upgrade; only fresh installs of
+    # the expected packages and their libraries are allowed.
+    - name: Refuse if the install would touch anything but the new packages
+      ansible.builtin.assert:
+        that:
+          - >-
+            aptsim.stdout_lines | select('match', '^Inst ') | map('regex_replace', '^Inst (\S+).*$', '\\1')
+            | reject('in', ['uidmap', 'slirp4netns', 'docker-ce-rootless-extras', 'libslirp0', 'libsubid5']) | list | length == 0
+          - aptsim.stdout_lines | select('match', '^Inst \S+ \[') | list | length == 0
+          - aptsim.stdout_lines | select('match', '^Remv ') | list | length == 0
+        fail_msg: "{{ aptsim.stdout_lines | select('match', '^Inst ') | list }}"
+
+    - name: Rootless Docker prerequisites
+      ansible.builtin.apt:
+        name: [uidmap, slirp4netns, "docker-ce-rootless-extras={{ ci_docker_version }}"]
+        state: present
+        install_recommends: false
+
+    - name: CI groups
+      ansible.builtin.group:
+        name: "{{ item.user }}"
+        gid: "{{ item.uid }}"
+      loop: "{{ ci_runners }}"
+
+    - name: CI users
+      ansible.builtin.user:
+        name: "{{ item.user }}"
+        uid: "{{ item.uid }}"
+        group: "{{ item.user }}"
+        shell: /usr/sbin/nologin
+        create_home: true
+        home: "/home/{{ item.user }}"
+      loop: "{{ ci_runners }}"
+
+    - name: Subordinate UID ranges
+      ansible.builtin.lineinfile:
+        path: /etc/subuid
+        line: "{{ item.user }}:{{ item.sub }}:65536"
+        regexp: "^{{ item.user }}:"
+      loop: "{{ ci_runners }}"
+
+    - name: Subordinate GID ranges
+      ansible.builtin.lineinfile:
+        path: /etc/subgid
+        line: "{{ item.user }}:{{ item.sub }}:65536"
+        regexp: "^{{ item.user }}:"
+      loop: "{{ ci_runners }}"
+
+    - name: CI root
+      ansible.builtin.file:
+        path: "{{ ci_root }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Per-runner socket directories
+      ansible.builtin.file:
+        path: "{{ ci_root }}/{{ item.name }}"
+        state: directory
+        owner: "{{ item.user }}"
+        group: "{{ item.user }}"
+        mode: "0700"
+      loop: "{{ ci_runners }}"
+
+    - name: Runner tokens
+      ansible.builtin.copy:
+        content: "{{ vault_forgejo_runner_tokens[item.name] }}"
+        dest: "{{ ci_root }}/{{ item.name }}/runner-token"
+        owner: "{{ item.user }}"
+        group: "{{ item.user }}"
+        mode: "0600"
+      loop: "{{ ci_runners }}"
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+
+    - name: Linger so each user's Docker runs without a login
+      ansible.builtin.command:
+        argv: [loginctl, enable-linger, "{{ item.user }}"]
+        creates: "/var/lib/systemd/linger/{{ item.user }}"
+      loop: "{{ ci_runners }}"
+
+    - name: User unit directories
+      ansible.builtin.file:
+        path: "/home/{{ item.user }}/.config/systemd/user"
+        state: directory
+        owner: "{{ item.user }}"
+        group: "{{ item.user }}"
+        mode: "0755"
+      loop: "{{ ci_runners }}"
+
+    - name: Rootless dockerd user unit
+      ansible.builtin.copy:
+        dest: "/home/{{ item.user }}/.config/systemd/user/docker.service"
+        owner: "{{ item.user }}"
+        group: "{{ item.user }}"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Rootless Docker for Forgejo CI ({{ item.name }})
+
+          [Service]
+          Environment=PATH=/usr/bin:/usr/sbin:/bin:/sbin
+          Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns
+          Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=builtin
+          ExecStart=/usr/bin/dockerd-rootless.sh -H unix://{{ ci_root }}/{{ item.name }}/docker.sock
+          ExecReload=/bin/kill -s HUP $MAINPID
+          TimeoutSec=0
+          RestartSec=2
+          Restart=always
+          StartLimitBurst=3
+          StartLimitInterval=60s
+          LimitNOFILE=infinity
+          LimitNPROC=infinity
+          LimitCORE=infinity
+          TasksMax=infinity
+          Delegate=yes
+          Type=notify
+          NotifyAccess=all
+          KillMode=mixed
+
+          [Install]
+          WantedBy=default.target
+      loop: "{{ ci_runners }}"
+
+    - name: Weekly image prune service
+      ansible.builtin.copy:
+        dest: "/home/{{ item.user }}/.config/systemd/user/docker-prune.service"
+        owner: "{{ item.user }}"
+        group: "{{ item.user }}"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prune CI images and build cache older than a week
+
+          [Service]
+          Type=oneshot
+          Environment=DOCKER_HOST=unix://{{ ci_root }}/{{ item.name }}/docker.sock
+          ExecStart=/usr/bin/docker system prune --all --force --filter until=168h
+      loop: "{{ ci_runners }}"
+
+    - name: Weekly image prune timer
+      ansible.builtin.copy:
+        dest: "/home/{{ item.user }}/.config/systemd/user/docker-prune.timer"
+        owner: "{{ item.user }}"
+        group: "{{ item.user }}"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Weekly CI image prune
+
+          [Timer]
+          OnCalendar=weekly
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      loop: "{{ ci_runners }}"
+
+    - name: Wait for each user manager
+      ansible.builtin.wait_for:
+        path: "/run/user/{{ item.uid }}/bus"
+        timeout: 60
+      loop: "{{ ci_runners }}"
+
+    - name: Enable rootless dockerd and prune timer
+      ansible.builtin.shell: |
+        set -euo pipefail
+        runuser -u {{ item.user }} -- env XDG_RUNTIME_DIR=/run/user/{{ item.uid }} systemctl --user daemon-reload
+        runuser -u {{ item.user }} -- env XDG_RUNTIME_DIR=/run/user/{{ item.uid }} systemctl --user enable --now docker.service docker-prune.timer
+      args:
+        executable: /bin/bash
+      loop: "{{ ci_runners }}"
+      changed_when: true
+
+    - name: Wait for each socket
+      ansible.builtin.wait_for:
+        path: "{{ ci_root }}/{{ item.name }}/docker.sock"
+        timeout: 90
+      loop: "{{ ci_runners }}"
+
+    - name: Each daemon is rootless and enforces container limits
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export DOCKER_HOST=unix://{{ ci_root }}/{{ item.name }}/docker.sock
+        runuser -u {{ item.user }} -- env DOCKER_HOST=$DOCKER_HOST docker info --format '{{ '{{' }}.SecurityOptions{{ '}}' }}' | grep -q rootless
+        runuser -u {{ item.user }} -- env DOCKER_HOST=$DOCKER_HOST HOME=/home/{{ item.user }} \
+          docker run --rm --cpus=1 --memory=64m --pids-limit=64 docker.io/library/busybox:1.37 sh -c 'id -u; cat /sys/fs/cgroup/memory.max'
+      args:
+        executable: /bin/bash
+      loop: "{{ ci_runners }}"
+      register: ci_smoke
+      changed_when: false
+
+    - name: Smoke output
+      ansible.builtin.debug:
+        msg: "{{ item.item.name }}: {{ item.stdout_lines }}"
+      loop: "{{ ci_smoke.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Nomad host volumes for the runner sockets
+      ansible.builtin.copy:
+        dest: /etc/nomad.d/ci-host-volumes.hcl
+        owner: root
+        group: root
+        mode: "0640"
+        content: |
+          # Managed by Ansible (playbooks/ci-runner-host.yml).
+          client {
+          {% for runner in ci_runners %}
+            host_volume "{{ runner.volume }}" {
+              path      = "{{ ci_root }}/{{ runner.name }}"
+              read_only = false
+            }
+          {% endfor %}
+          }
+      notify: Restart nomad

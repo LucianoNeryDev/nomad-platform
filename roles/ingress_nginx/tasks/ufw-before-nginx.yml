@@ -1,0 +1,62 @@
+---
+# Before apt, which starts nginx. Do not enable UFW here.
+- name: Read UFW before nginx can listen
+  ansible.builtin.command:
+    argv: [ufw, status, verbose]
+  register: ingress_ufw_pre_nginx
+  changed_when: false
+
+- name: Classify UFW before nginx
+  ansible.builtin.script: >-
+    ufw-http-gate.py
+    --ssh-port {{ fleet_ssh_port | int }}
+    --tailscale-port {{ tailscale_udp_port | default(41641) | int }}
+    --http-comment {{ ingress_ufw_http_comment | quote }}
+    --https-comment {{ ingress_ufw_https_comment | quote }}
+  environment:
+    INGRESS_UFW_STATUS_B64: "{{ ingress_ufw_pre_nginx.stdout | default('') | b64encode }}"
+  register: ingress_ufw_gate
+  changed_when: false
+
+- name: Remember whether public HTTP is already allowed
+  ansible.builtin.set_fact:
+    ingress_http_already_allowed: "{{ (ingress_ufw_gate.stdout | from_json).http_both_allowed }}"
+
+- name: Rerun with HTTP already open
+  when: ingress_http_already_allowed | bool
+  block:
+    - name: Rerun must prove effective nginx vhosts
+      ansible.builtin.include_tasks: nginx-vhost-gate.yml
+
+    - name: Stat on-disk echo vhost
+      ansible.builtin.stat:
+        path: "{{ ingress_backends_dir }}/echo.conf"
+      register: ingress_echo_vhost_file
+
+    - name: Read on-disk echo server_name
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -F
+          - server_name
+          - "{{ ingress_backends_dir }}/echo.conf"
+      register: ingress_echo_vhost_names
+      changed_when: false
+      failed_when: false
+
+    - name: Rerun requires this host's vhost, not the production name
+      ansible.builtin.assert:
+        that:
+          - ingress_echo_vhost_file.stat.exists
+          - ingress_echo_vhost_names.rc == 0
+          - ingress_public_hostname in ingress_echo_vhost_names.stdout
+          - ingress_production_hostname not in ingress_echo_vhost_names.stdout
+        fail_msg: >-
+          Public HTTP is already allowed, but {{ ingress_backends_dir }}/echo.conf
+          is missing or is not {{ ingress_public_hostname }}. Refusing to start nginx.
+
+    - name: Rerun must still see local echo
+      ansible.builtin.include_tasks: local-echo.yml
+
+    - name: Rerun must still pass DNS preflight
+      ansible.builtin.include_tasks: dns-preflight.yml

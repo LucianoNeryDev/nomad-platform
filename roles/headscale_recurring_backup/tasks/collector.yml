@@ -1,0 +1,81 @@
+---
+- name: Create dedicated non-login collector account with no supplementary groups
+  ansible.builtin.user:
+    name: hsbackup
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+    password_lock: true
+    groups: ''
+    append: false
+
+- name: Create root-controlled collector config and namespace parent
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: hsbackup
+    mode: '0750'
+  loop: [/etc/headscale-backup, /etc/headscale-backup/collector, /var/lib/headscale-backup-collector]
+
+- name: Create private collector children only
+  ansible.builtin.file:
+    path: "/var/lib/headscale-backup-collector/{{ item }}"
+    state: directory
+    owner: hsbackup
+    group: hsbackup
+    mode: '0700'
+  loop: [history, staging, state, trash]
+
+- name: Install immutable collector configuration
+  ansible.builtin.template:
+    src: collector.json.j2
+    dest: /etc/headscale-backup/collector/collector.json
+    owner: root
+    group: hsbackup
+    mode: '0640'
+
+- name: Install supplied dedicated SSH key, never generate or reuse admin key
+  ansible.builtin.copy:
+    src: "{{ headscale_recurring_collector_identity_src }}"
+    dest: /etc/headscale-backup/collector/identity
+    owner: root
+    group: hsbackup
+    mode: '0640'
+  no_log: true
+
+- name: Install independently reviewed single known-hosts pin
+  ansible.builtin.copy:
+    src: "{{ headscale_recurring_source_known_hosts_src }}"
+    dest: /etc/headscale-backup/collector/known_hosts
+    owner: root
+    group: hsbackup
+    mode: '0640'
+  no_log: true
+
+- name: Install empty preservation registry once, never overwrite approvals
+  ansible.builtin.copy:
+    content: "{{ {'schema': 'headscale-backup-anchors', 'version': 1, 'source_id': 'headscale-primary', 'stream_id': headscale_recurring_stream_id, 'anchors': [], 'incident_holds': []} | to_json }}\n"
+    dest: /etc/headscale-backup/anchors.json
+    owner: root
+    group: hsbackup
+    mode: '0640'
+    force: false
+
+- name: Initialize durable collector state once, never reset
+  ansible.builtin.include_tasks: initialize.yml
+  vars:
+    recurring_state_path: /var/lib/headscale-backup-collector/state
+    recurring_state_group: hsbackup
+    recurring_state_owner: hsbackup
+    recurring_state_name: collection.json
+
+- name: Precreate shared collector/retention lock
+  ansible.builtin.copy:
+    content: ''
+    dest: /var/lib/headscale-backup-collector/state/store.lock
+    owner: hsbackup
+    group: hsbackup
+    mode: '0600'
+    force: false

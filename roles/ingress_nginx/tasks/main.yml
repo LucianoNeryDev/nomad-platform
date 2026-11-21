@@ -1,0 +1,227 @@
+---
+# Host nginx on public 80/443. Explicit backends only. Not Traefik, not Caddy.
+# HTTP-01 runs only after DNS preflight. IPv4-only is valid. An unexpected
+# AAAA fails closed so the challenge cannot hit another host.
+- name: Refuse a cross-host echo name
+  when: ingress_public_hostname | length > 0
+  ansible.builtin.assert:
+    that:
+      - ingress_canary_hostname != ingress_production_hostname
+      - ingress_public_hostname != ingress_canary_hostname or inventory_hostname == ingress_canary_inventory_host
+      - ingress_public_hostname != ingress_production_hostname or inventory_hostname == ingress_production_inventory_host
+      - inventory_hostname != ingress_canary_inventory_host or ingress_public_hostname == ingress_canary_hostname
+      - inventory_hostname != ingress_canary_inventory_host or ingress_echo_upstreams == [ingress_canary_upstream]
+      - ingress_public_hostname != ingress_canary_hostname or ingress_echo_upstreams == [ingress_canary_upstream]
+      - ingress_public_hostname != ingress_canary_hostname or not (ingress_listen_ipv6 | bool)
+      - ingress_public_hostname != ingress_canary_hostname or not (ingress_allow_aaaa | bool)
+      - ingress_production_hostname not in (ingress_echo_upstreams | join(','))
+    fail_msg: >-
+      Refusing echo ingress. {{ ingress_production_hostname }} belongs only on
+      {{ ingress_production_inventory_host }}. {{ ingress_canary_hostname }}
+      belongs only on {{ ingress_canary_inventory_host }} and may proxy only
+      {{ ingress_canary_upstream }}. No conflicting vhost will be installed.
+
+- name: Fail closed before any ingress change when local echo is required
+  when: ingress_require_local_upstream | bool
+  ansible.builtin.include_tasks: local-echo.yml
+
+- name: DNS preflight before any ingress change
+  when: ingress_public_hostname | length > 0
+  ansible.builtin.include_tasks: dns-preflight.yml
+
+- name: Prove UFW before nginx can listen
+  when: ingress_open_public_http | bool
+  ansible.builtin.include_tasks: ufw-before-nginx.yml
+
+- name: Install nginx, snakeoil cert, certbot
+  ansible.builtin.apt:
+    name:
+      - nginx
+      - ssl-cert
+      - certbot
+      - ca-certificates
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: ACME webroot
+  ansible.builtin.file:
+    path: "{{ ingress_acme_webroot }}/.well-known/acme-challenge"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Explicit-backend drop-in dir
+  ansible.builtin.file:
+    path: "{{ ingress_backends_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep backends.d from breaking nginx when empty
+  ansible.builtin.copy:
+    dest: "{{ ingress_backends_dir }}/keep.conf"
+    owner: root
+    group: root
+    mode: "0644"
+    content: "# Explicit vhosts go here. Empty on purpose.\n"
+
+- name: Install default-deny site
+  ansible.builtin.template:
+    src: default-deny.conf.j2
+    dest: "{{ ingress_sites_available }}/default-deny"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Disable Debian default site
+  ansible.builtin.file:
+    path: "{{ ingress_sites_enabled }}/default"
+    state: absent
+  notify: Reload nginx
+
+- name: Enable default-deny site
+  ansible.builtin.file:
+    src: "{{ ingress_sites_available }}/default-deny"
+    dest: "{{ ingress_sites_enabled }}/default-deny"
+    state: link
+  notify: Reload nginx
+
+- name: Enable and start nginx
+  ansible.builtin.systemd:
+    name: nginx
+    enabled: true
+    state: started
+
+- name: Certbot deploy-hook directory
+  ansible.builtin.file:
+    path: /etc/letsencrypt/renewal-hooks/deploy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Reload nginx after independent certificate renewal
+  ansible.builtin.copy:
+    src: reload-nginx
+    dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Detect certbot.timer
+  ansible.builtin.command:
+    argv: [systemctl, cat, certbot.timer]
+  register: ingress_certbot_timer
+  changed_when: false
+  failed_when: false
+
+- name: Enable host-local certbot renewal timer
+  ansible.builtin.systemd:
+    name: certbot.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: ingress_certbot_timer.rc == 0
+
+- name: Remove cron fallback when the distro timer exists
+  ansible.builtin.cron:
+    name: ingress-certbot-renew
+    user: root
+    state: absent
+  when: ingress_certbot_timer.rc == 0
+
+- name: Cron fallback when the distro timer is absent
+  ansible.builtin.cron:
+    name: ingress-certbot-renew
+    user: root
+    minute: "17"
+    hour: "3"
+    job: certbot renew --quiet
+    state: present
+  when: ingress_certbot_timer.rc != 0
+
+- name: Echo vhost + ACME
+  when:
+    - ingress_public_hostname | length > 0
+    - ingress_echo_upstreams | length > 0
+  block:
+    - name: Check for existing certificate
+      ansible.builtin.stat:
+        path: "/etc/letsencrypt/live/{{ ingress_public_hostname }}/fullchain.pem"
+      register: ingress_cert
+
+    - name: Install echo backend
+      ansible.builtin.template:
+        src: echo.conf.j2
+        dest: "{{ ingress_backends_dir }}/echo.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        ingress_have_cert: "{{ ingress_cert.stat.exists }}"
+      notify: Reload nginx
+
+    - name: Flush nginx before ACME
+      ansible.builtin.meta: flush_handlers
+
+    - name: Re-check local echo before opening HTTP
+      when: ingress_require_local_upstream | bool
+      ansible.builtin.include_tasks: local-echo.yml
+
+    - name: Re-check DNS immediately before HTTP-01
+      ansible.builtin.include_tasks: dns-preflight.yml
+
+    - name: Open public HTTP only after DNS preflight
+      when: ingress_open_public_http | bool
+      ansible.builtin.include_tasks: public-http-firewall.yml
+
+    - name: Issue Let's Encrypt certificate
+      ansible.builtin.command:
+        argv:
+          - certbot
+          - certonly
+          - --webroot
+          - --webroot-path
+          - "{{ ingress_acme_webroot }}"
+          - --cert-name
+          - "{{ ingress_public_hostname }}"
+          - -d
+          - "{{ ingress_public_hostname }}"
+          - --non-interactive
+          - --agree-tos
+          - --email
+          - "{{ ingress_acme_email }}"
+          - --keep-until-expiring
+          - --preferred-challenges
+          - http
+      register: ingress_certbot
+      changed_when: "'Certificate not yet due for renewal' not in ingress_certbot.stdout"
+
+    - name: Recheck certificate after issuance
+      ansible.builtin.stat:
+        path: "/etc/letsencrypt/live/{{ ingress_public_hostname }}/fullchain.pem"
+      register: ingress_cert_after
+
+    - name: Install echo backend with TLS
+      ansible.builtin.template:
+        src: echo.conf.j2
+        dest: "{{ ingress_backends_dir }}/echo.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        ingress_have_cert: "{{ ingress_cert_after.stat.exists }}"
+      notify: Reload nginx
+      when: ingress_cert_after.stat.exists
+
+    - name: Flush nginx after TLS
+      ansible.builtin.meta: flush_handlers
+
+    - name: Smoke this host only
+      when: ingress_smoke | bool
+      ansible.builtin.include_tasks: smoke.yml

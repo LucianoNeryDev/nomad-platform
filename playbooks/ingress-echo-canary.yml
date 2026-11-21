@@ -1,0 +1,40 @@
+---
+# Node-local HTTPS canary (ADR 0007): a separate hostname served by host nginx
+# on the node that runs the workload, proxying only to that node's own
+# private-network replica. It never touches the production name, production
+# DNS or the production ingress host.
+# Preconditions: a DNS-only A record for ingress_canary_hostname pointing at
+# this host (and no AAAA), and the local echo replica answering.
+- name: Node-local echo canary
+  hosts: ingress_canaries
+  gather_facts: true
+  vars:
+    ingress_public_hostname: "{{ ingress_canary_hostname }}"
+    ingress_echo_upstreams:
+      - "{{ ingress_canary_upstream }}"
+    ingress_listen_ipv6: false
+    ingress_allow_aaaa: false
+    ingress_expected_ipv6: ""
+    ingress_require_local_upstream: true
+    ingress_open_public_http: true
+    ingress_smoke: true
+    ingress_ufw_http_comment: echo-canary-http
+    ingress_ufw_https_comment: echo-canary-https
+  pre_tasks:
+    - name: This play targets exactly the canary host
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts | length == 1
+          - inventory_hostname == ingress_canary_inventory_host
+          - inventory_hostname != ingress_production_inventory_host
+          - ingress_public_hostname != ingress_production_hostname
+          - ingress_canary_upstream.split(':')[0] == nomad_bind_addr
+          - nomad_meta_public_ingress | default('false') == 'false'
+          - "'80' not in (fleet_ufw_allow | map(attribute='port') | map('string') | list)"
+          - "'443' not in (fleet_ufw_allow | map(attribute='port') | map('string') | list)"
+        fail_msg: >-
+          Canary play refused. It must run on {{ ingress_canary_inventory_host }}
+          only, proxy only that node's own replica, and leave 80/443 out of
+          fleet_ufw_allow (this play opens them behind its gates).
+  roles:
+    - ingress_nginx

@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+addr="{{ nomad_bind_addr }}"
+i=0
+while [ "$i" -lt 60 ]; do
+  if ip -4 addr show tailscale0 2>/dev/null | grep -q " ${addr}/"; then
+    exit 0
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+echo "tailscale address ${addr} not ready" >&2
+exit 1

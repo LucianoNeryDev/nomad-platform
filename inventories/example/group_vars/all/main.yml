@@ -1,0 +1,39 @@
+---
+fleet_timezone: Etc/UTC
+fleet_admin_user: deploy
+# SSH port for every host. Change it here and in fleet_ufw_allow together.
+fleet_ssh_port: 22
+fleet_ssh_allowed_users:
+  - deploy
+fleet_ufw_allow:
+  - { port: "{{ fleet_ssh_port | string }}", proto: tcp, comment: ssh }
+  - { port: "41641", proto: udp, comment: tailscale }
+
+# Controller-side escrow for material the plays *produce*: the Nomad ACL
+# bootstrap token, scoped tokens, backup ciphertext. Keep it outside the
+# repository, mode 0700, and back it up. Override with FLEET_SECRETS_DIR.
+fleet_secrets_local: "{{ lookup('ansible.builtin.env', 'FLEET_SECRETS_DIR') | default(lookup('ansible.builtin.env', 'HOME') ~ '/.fleet-secrets', true) }}"
+
+# Backups are encrypted to this age recipient (public key). The identity
+# (private key) stays on the operator workstation only.
+fleet_backup_age_recipient: REPLACE_WITH_AGE_RECIPIENT  # age1... from age-keygen -y
+fleet_backup_age_identity_file: "{{ fleet_secrets_local }}/age/backup-identity.txt"
+fleet_backup_store_dir: /var/backups/fleet
+
+headscale_public_hostname: headscale.example.com
+tailscale_version: "1.102.3"
+tailscale_udp_port: 41641
+
+# Public ingress names (ADR 0005, ADR 0007).
+ingress_acme_email: admin@example.com
+ingress_production_hostname: echo.example.com
+ingress_production_inventory_host: server-1
+ingress_canary_hostname: echo-edge.example.com
+ingress_canary_inventory_host: edge-1
+ingress_canary_upstream: 100.64.100.13:8088
+ingress_echo_expect_body: nomad-platform-echo
+
+# Endpoints recovery-check.yml probes from the controller.
+recovery_check_urls:
+  - { url: "https://echo.example.com/", body: nomad-platform-echo }
+  - { url: "https://headscale.example.com/health" }

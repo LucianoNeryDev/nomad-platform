@@ -1,0 +1,6 @@
+---
+# Debian's docker.io. Set false on hosts that already run Docker CE.
+container_runtime_manage_docker: true
+cni_plugins_version: "1.9.1"
+# SHA256 of cni-plugins-linux-amd64-v<version>.tgz from the upstream release.
+cni_plugins_sha256: b98f74a0f8522f0a83867178729c1aa70f2158f90c45a2ca8fa791db1c76b303

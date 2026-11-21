@@ -1,0 +1,146 @@
+---
+# One-shot encrypted backup of Headscale (SQLite database + noise key).
+# The Headscale host only ever sees the age *recipient* (public key). The
+# matching identity stays on the operator workstation, so neither the
+# Headscale host nor the backup store can decrypt what they hold.
+# Ciphertext goes to the controller and to a host at another provider.
+#   ansible-playbook playbooks/headscale-backup.yml
+# Prove the result with playbooks/headscale-backup-inspect.yml.
+- name: Encrypted Headscale backup off the Headscale host
+  hosts: headscale_servers[0]
+  gather_facts: false
+  vars:
+    hs_data_dir: /var/lib/headscale
+    hs_stamp: "{{ lookup('ansible.builtin.pipe', 'date -u +%Y-%m-%dT%H%M%SZ') }}"
+    hs_work: /var/tmp/headscale-bak
+    hs_local_dir: "{{ fleet_secrets_local }}/headscale/backups"
+  tasks:
+    - name: Require an age recipient, never an identity
+      ansible.builtin.assert:
+        that:
+          - fleet_backup_age_recipient is match('^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$')
+        fail_msg: Set fleet_backup_age_recipient to the public age1... recipient.
+
+    - name: SQLite and age for online backup and encryption
+      ansible.builtin.apt:
+        name: [sqlite3, age]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Work dir
+      ansible.builtin.file:
+        path: "{{ hs_work }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Consistent SQLite snapshot (online backup API)
+      ansible.builtin.command:
+        argv:
+          - sqlite3
+          - "{{ hs_data_dir }}/db.sqlite"
+          - ".backup '{{ hs_work }}/db.sqlite'"
+      changed_when: true
+      no_log: true
+
+    - name: Copy noise private key
+      ansible.builtin.copy:
+        src: "{{ hs_data_dir }}/noise_private.key"
+        dest: "{{ hs_work }}/noise_private.key"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Tar snapshot
+      ansible.builtin.command:
+        argv:
+          - tar
+          - -C
+          - "{{ hs_work }}"
+          - -czf
+          - "{{ hs_work }}/headscale.tgz"
+          - db.sqlite
+          - noise_private.key
+      changed_when: true
+      no_log: true
+
+    - name: Encrypt to the age recipient
+      ansible.builtin.command:
+        argv:
+          - age
+          - --encrypt
+          - --recipient
+          - "{{ fleet_backup_age_recipient }}"
+          - --output
+          - "{{ hs_work }}/headscale.tgz.age"
+          - "{{ hs_work }}/headscale.tgz"
+      changed_when: true
+
+    - name: Shred plaintext
+      ansible.builtin.command:
+        argv: [shred, -u, "{{ item }}"]
+      loop:
+        - "{{ hs_work }}/db.sqlite"
+        - "{{ hs_work }}/noise_private.key"
+        - "{{ hs_work }}/headscale.tgz"
+      changed_when: true
+      no_log: true
+
+    - name: Local backup dir on the controller
+      ansible.builtin.file:
+        path: "{{ hs_local_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Fetch ciphertext to the controller
+      ansible.builtin.fetch:
+        src: "{{ hs_work }}/headscale.tgz.age"
+        dest: "{{ hs_local_dir }}/headscale-{{ hs_stamp }}.tgz.age"
+        flat: true
+
+    - name: Remove work dir and leftover ciphertext
+      ansible.builtin.file:
+        path: "{{ hs_work }}"
+        state: absent
+
+- name: Store Headscale ciphertext at another provider
+  hosts: headscale_backup_stores
+  gather_facts: false
+  vars:
+    hs_local_dir: "{{ fleet_secrets_local }}/headscale/backups"
+    hs_store_dir: "{{ fleet_backup_store_dir | default('/var/backups/fleet') }}"
+  tasks:
+    - name: Find local ciphertext
+      ansible.builtin.find:
+        paths: "{{ hs_local_dir }}"
+        patterns: "headscale-*.tgz.age"
+      delegate_to: localhost
+      become: false
+      register: hs_found
+
+    - name: Require at least one ciphertext
+      ansible.builtin.assert:
+        that: hs_found.files | length > 0
+        fail_msg: No headscale-*.tgz.age under {{ hs_local_dir }}. Run the first play.
+
+    - name: Backup dir
+      ansible.builtin.file:
+        path: "{{ hs_store_dir }}"
+        state: directory
+        owner: "{{ fleet_admin_user }}"
+        group: "{{ fleet_admin_user }}"
+        mode: "0750"
+
+    - name: Copy newest ciphertext
+      ansible.builtin.copy:
+        src: "{{ (hs_found.files | sort(attribute='mtime') | last).path }}"
+        dest: "{{ hs_store_dir }}/headscale.tgz.age"
+        owner: "{{ fleet_admin_user }}"
+        group: "{{ fleet_admin_user }}"
+        mode: "0600"

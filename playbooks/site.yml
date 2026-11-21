@@ -1,0 +1,12 @@
+---
+# Host baseline: packages, unattended upgrades, SSH and host hardening, UFW.
+# Defaults to the `canary` group. Roll out further only after the canary
+# passes:
+#   ansible-playbook playbooks/site.yml
+#   ansible-playbook playbooks/site.yml -e target=all
+- name: Fleet baseline
+  hosts: "{{ target | default('canary') }}"
+  gather_facts: true
+  roles:
+    - common
+    - hardening

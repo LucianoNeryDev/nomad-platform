@@ -1,0 +1,20 @@
+---
+- name: Install effective nginx vhost gate
+  ansible.builtin.copy:
+    src: nginx-vhost-gate.py
+    dest: /usr/local/sbin/ingress-nginx-vhost-gate
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Prove effective nginx vhosts are allow-listed
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/ingress-nginx-vhost-gate
+      - --hostname
+      - "{{ ingress_public_hostname }}"
+      - --sites-enabled
+      - "{{ ingress_sites_enabled }}"
+      - --backends-dir
+      - "{{ ingress_backends_dir }}"
+  changed_when: false

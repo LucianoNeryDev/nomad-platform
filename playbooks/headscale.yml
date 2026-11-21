@@ -1,0 +1,9 @@
+---
+# Headscale behind host nginx, TLS from Certbot HTTP-01 (ADR 0004).
+# Requires DNS-only (not proxied) A/AAAA records for headscale_public_hostname
+# pointing at this host before the certificate can be issued.
+- name: Headscale control server
+  hosts: headscale_servers
+  gather_facts: true
+  roles:
+    - headscale_server

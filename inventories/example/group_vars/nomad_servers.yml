@@ -1,0 +1,9 @@
+---
+nomad_datacenter: dc-a
+nomad_bootstrap_expect: 1
+nomad_server_client_enabled: true
+nomad_reserved_cpu: 1000
+nomad_reserved_memory: 2048
+# Full mutual TLS on the HTTP API. Set false only if browsers must reach the
+# UI without a client certificate (an ACL token is still required).
+nomad_verify_https_client: true

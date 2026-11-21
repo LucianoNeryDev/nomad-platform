@@ -1,0 +1,39 @@
+---
+# Read-only health view of the Nomad servers: unit, listeners, members.
+- name: Check Nomad servers
+  hosts: nomad_servers
+  gather_facts: false
+  vars_files:
+    - vars/nomad-cli.yml
+  tasks:
+    - name: Unit state
+      ansible.builtin.command:
+        argv: [systemctl, is-active, nomad]
+      register: nomad_active
+      changed_when: false
+
+    - name: Listeners
+      ansible.builtin.shell: |
+        set -o pipefail
+        ss -lnt | awk 'NR==1 || /:4646 |:4647 |:4648 /'
+      args:
+        executable: /bin/bash
+      register: nomad_ss
+      changed_when: false
+
+    - name: Server members
+      ansible.builtin.command:
+        argv: [/usr/local/bin/nomad, server, members]
+      environment: "{{ nomad_cli_env }}"
+      register: nomad_members
+      changed_when: false
+      failed_when: false
+
+    - name: Show
+      ansible.builtin.debug:
+        msg:
+          active: "{{ nomad_active.stdout }}"
+          listen: "{{ nomad_ss.stdout_lines }}"
+          members_rc: "{{ nomad_members.rc }}"
+          members: "{{ nomad_members.stdout_lines | default([]) }}"
+          members_err: "{{ nomad_members.stderr_lines | default([]) }}"

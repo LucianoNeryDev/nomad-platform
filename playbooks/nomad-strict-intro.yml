@@ -1,0 +1,12 @@
+---
+# Re-apply the server role so client_introduction enforcement is "strict".
+# Already registered clients keep their identity; new clients need a one-use
+# introduction token (nomad-client.yml mints it).
+- name: Enforce strict client introduction
+  hosts: nomad_servers
+  serial: 1
+  gather_facts: true
+  vars:
+    nomad_client_introduction_enforcement: strict
+  roles:
+    - nomad_server
