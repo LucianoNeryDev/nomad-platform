@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
   trailing newline.
 - The echo job pins its image by digest, as the README states every
   container image is.
+- The echo job keeps its replicas on distinct nodes. Its soft spread let a
+  replacement land on the surviving node's IPv6 tailnet address after a node
+  failure, and both replicas stayed on one node after the failed node came
+  back.
 
 ## 0.1.0 - 2026-11-21
 
