@@ -54,16 +54,18 @@
             remote_src: true
           no_log: true
 
+        # -init /dev/null and explicit output flags: an operator's ~/.sqliterc
+        # (headers, column mode) must not change what is compared below.
         - name: SQLite integrity
           ansible.builtin.command:
-            argv: [sqlite3, "{{ hs_plain.path }}/db.sqlite", "PRAGMA integrity_check;"]
+            argv: [sqlite3, -init, /dev/null, -batch, -noheader, -list, "{{ hs_plain.path }}/db.sqlite", "PRAGMA integrity_check;"]
           register: hs_integrity
           changed_when: false
           failed_when: hs_integrity.stdout | trim != 'ok'
 
         - name: Node count
           ansible.builtin.command:
-            argv: [sqlite3, "{{ hs_plain.path }}/db.sqlite", "SELECT COUNT(*) FROM nodes;"]
+            argv: [sqlite3, -init, /dev/null, -batch, -noheader, -list, "{{ hs_plain.path }}/db.sqlite", "SELECT COUNT(*) FROM nodes;"]
           register: hs_nodes
           changed_when: false
           failed_when: hs_nodes.rc != 0 or (hs_nodes.stdout | trim | int) < 1
