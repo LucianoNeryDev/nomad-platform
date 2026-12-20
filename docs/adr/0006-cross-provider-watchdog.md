@@ -11,6 +11,6 @@ Not in this slice: Nomad-internal metrics, provider transfer APIs, DERP-path tel
 ## Consequences
 
 - The operator device must subscribe to the ntfy topic; otherwise the alerts are sent but unread.
-- If ntfy itself is down, these alerts do not fire. Acceptable for v1.
+- If ntfy itself is down, alerts are kept on each host and sent on the first run after ntfy accepts them again; nothing pages during the ntfy outage. Acceptable for v1.
 - If all three providers fail together, nothing pages. That is outside the design.
 - Repeated failures alert on the first failure and then every sixth run (every 30 minutes at the 5-minute interval), and recoveries alert once.
