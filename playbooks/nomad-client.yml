@@ -4,6 +4,11 @@
 # container runtime and client roles. The node joins ineligible by default;
 # enable scheduling deliberately with `nomad node eligibility -enable`.
 #   ansible-playbook playbooks/nomad-client.yml -e target=<host>
+#
+# A mixed server (ADR 0003) is introduced the same way, once ACLs exist: its
+# client half cannot register under strict enforcement until it has a token.
+# For it the play installs the token and restarts the agent; the server role
+# keeps owning its configuration.
 - name: Create an introduction token for the target
   hosts: nomad_servers[0]
   gather_facts: false
@@ -15,8 +20,10 @@
         that:
           - target is defined
           - target in groups['nomad_clients']
-          - target not in groups['nomad_servers']
-        fail_msg: Set -e target=<host in nomad_clients and not a server>.
+          - >-
+            target not in groups['nomad_servers']
+            or hostvars[target].nomad_server_client_enabled | default(true) | bool
+        fail_msg: Set -e target=<host in nomad_clients>; a server must run a client (mixed mode).
 
     - name: Read operator token on the controller
       ansible.builtin.set_fact:
@@ -86,6 +93,19 @@
         mode: "0600"
       when: nomad_intro_jwt | length > 0
       no_log: true
-  roles:
-    - container_runtime
-    - nomad_client
+  tasks:
+    - name: Restart the mixed server so its client registers with the token
+      ansible.builtin.systemd:
+        name: nomad
+        state: restarted
+      when:
+        - inventory_hostname in groups['nomad_servers']
+        - nomad_intro_jwt | length > 0
+
+    - name: Apply the container runtime and client roles
+      ansible.builtin.include_role:
+        name: "{{ nomad_client_role }}"
+      loop: [container_runtime, nomad_client]
+      loop_control:
+        loop_var: nomad_client_role
+      when: inventory_hostname not in groups['nomad_servers']
