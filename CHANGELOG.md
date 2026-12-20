@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- The watchdog no longer loses an alert or a recovery notice when ntfy is
+  unreachable: undelivered messages are kept and sent with the next run.
+- The watchdog no longer skips the last check of a config file that has no
+  trailing newline.
+
+### Added
+
+- Unit tests for the watchdog's alert schedule and delivery.
+
 ## 0.1.0 - 2026-11-21
 
 First public release, curated from a private multi-provider fleet.
