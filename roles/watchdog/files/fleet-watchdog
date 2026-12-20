@@ -20,7 +20,7 @@ notify() {
   curl -fsS --max-time 15 \
     -H "Title: fleet ${HOSTNAME}" \
     -d "$1" \
-    "${NTFY_BASE}/${topic}" >/dev/null || true
+    "${NTFY_BASE}/${topic}" >/dev/null
 }
 
 remember() {
@@ -129,7 +129,8 @@ docker_singleton_names=()
 docker_singleton_jobs=()
 docker_singleton_images=()
 
-while read -r kind a b c d; do
+# The || clause keeps a last line that has no trailing newline.
+while read -r kind a b c d || [[ -n ${kind:-} ]]; do
   [[ -z ${kind:-} || $kind == \#* ]] && continue
   case $kind in
     DISK_PCT) DISK_PCT=$a ;;
@@ -188,10 +189,17 @@ for i in "${!docker_singleton_names[@]}"; do
     "${docker_singleton_jobs[$i]}" "${docker_singleton_images[$i]}"
 done
 
+# Messages that could not be delivered wait in $PENDING and go out with the
+# next run's, so an ntfy outage delays an alert instead of losing it.
+PENDING=$STATE/pending
 if [[ ${#msgs[@]} -gt 0 ]]; then
-  payload=$(printf '%s\n' "${msgs[@]}")
-  logger -t fleet-watchdog "$payload" || true
-  notify "$payload"
+  logger -t fleet-watchdog "$(printf '%s\n' "${msgs[@]}")" || true
+  printf '%s\n' "${msgs[@]}" >>"$PENDING"
+fi
+if [[ -s $PENDING ]]; then
+  if notify "$(cat "$PENDING")"; then
+    rm -f "$PENDING"
+  fi
 fi
 
 exit "$fail"
