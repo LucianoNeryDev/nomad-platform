@@ -6,6 +6,21 @@
   vars_files:
     - vars/nomad-cli.yml
   tasks:
+    # ACLs deny an anonymous members query; use the observer token once
+    # nomad-acl-tokens.yml has escrowed it.
+    - name: Find the observer token on the controller
+      ansible.builtin.stat:
+        path: "{{ nomad_token_dir }}/observer.json"
+      delegate_to: localhost
+      become: false
+      register: nomad_observer_file
+
+    - name: Read the observer token
+      ansible.builtin.set_fact:
+        nomad_check_token: "{{ (lookup('ansible.builtin.file', nomad_token_dir ~ '/observer.json') | from_json).SecretID }}"
+      when: nomad_observer_file.stat.exists
+      no_log: true
+
     - name: Unit state
       ansible.builtin.command:
         argv: [systemctl, is-active, nomad]
@@ -24,7 +39,7 @@
     - name: Server members
       ansible.builtin.command:
         argv: [/usr/local/bin/nomad, server, members]
-      environment: "{{ nomad_cli_env }}"
+      environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_check_token | default('')}) }}"
       register: nomad_members
       changed_when: false
       failed_when: false
