@@ -6,16 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Unit tests for the watchdog's alert schedule and delivery.
+
 ### Fixed
 
 - The watchdog no longer loses an alert or a recovery notice when ntfy is
   unreachable: undelivered messages are kept and sent with the next run.
 - The watchdog no longer skips the last check of a config file that has no
   trailing newline.
-
-### Added
-
-- Unit tests for the watchdog's alert schedule and delivery.
+- The echo job pins its image by digest, as the README states every
+  container image is.
+- The echo job keeps its replicas on distinct nodes. Its soft spread let a
+  replacement land on the surviving node's IPv6 tailnet address after a node
+  failure, and both replicas stayed on one node after the failed node came
+  back.
 
 ## 0.1.0 - 2026-11-21
 

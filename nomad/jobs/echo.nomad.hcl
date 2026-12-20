@@ -1,14 +1,19 @@
 # Disposable two-replica echo service. Each replica listens on the node's
 # private-network address only (host_network "overlay"); host nginx on a public
 # edge proxies an explicit hostname to it. Nomad-native service discovery and
-# an HTTP health check, spread across nodes.
+# an HTTP health check, one replica per node.
 job "echo" {
   datacenters = ["dc-a", "dc-b"]
   type        = "service"
 
-  spread {
-    attribute = "${node.unique.id}"
-    weight    = 100
+  # One replica per node, as a hard rule. The spread alone is a preference:
+  # tailscale0 carries an IPv4 and an IPv6 address, so after a node failure
+  # Nomad placed the replacement on the surviving node's IPv6 address with
+  # the same static port, and both replicas stayed there once the failed node
+  # returned. With distinct_hosts the replacement waits for a free node.
+  constraint {
+    operator = "distinct_hosts"
+    value    = "true"
   }
 
   group "echo" {
@@ -46,7 +51,9 @@ job "echo" {
       driver = "docker"
 
       config {
-        image   = "busybox:1.37.0"
+        # Pinned by digest like every other image (checked against two registry
+        # mirrors); the tag is kept for readability.
+        image   = "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
         command = "sh"
         args    = ["-c", "printf 'nomad-platform-echo\\n' > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
         ports   = ["http"]
