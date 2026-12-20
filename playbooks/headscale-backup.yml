@@ -36,59 +36,64 @@
         group: root
         mode: "0700"
 
-    - name: Consistent SQLite snapshot (online backup API)
-      ansible.builtin.command:
-        argv:
-          - sqlite3
-          - "{{ hs_data_dir }}/db.sqlite"
-          - ".backup '{{ hs_work }}/db.sqlite'"
-      changed_when: true
-      no_log: true
+    - name: Snapshot, archive and encrypt, then always shred plaintext
+      block:
+        - name: Consistent SQLite snapshot (online backup API)
+          ansible.builtin.command:
+            argv:
+              - sqlite3
+              - "{{ hs_data_dir }}/db.sqlite"
+              - ".backup '{{ hs_work }}/db.sqlite'"
+          changed_when: true
+          no_log: true
 
-    - name: Copy noise private key
-      ansible.builtin.copy:
-        src: "{{ hs_data_dir }}/noise_private.key"
-        dest: "{{ hs_work }}/noise_private.key"
-        remote_src: true
-        owner: root
-        group: root
-        mode: "0600"
-      no_log: true
+        - name: Copy noise private key
+          ansible.builtin.copy:
+            src: "{{ hs_data_dir }}/noise_private.key"
+            dest: "{{ hs_work }}/noise_private.key"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
 
-    - name: Tar snapshot
-      ansible.builtin.command:
-        argv:
-          - tar
-          - -C
-          - "{{ hs_work }}"
-          - -czf
-          - "{{ hs_work }}/headscale.tgz"
-          - db.sqlite
-          - noise_private.key
-      changed_when: true
-      no_log: true
+        - name: Tar snapshot
+          ansible.builtin.command:
+            argv:
+              - tar
+              - -C
+              - "{{ hs_work }}"
+              - -czf
+              - "{{ hs_work }}/headscale.tgz"
+              - db.sqlite
+              - noise_private.key
+          changed_when: true
+          no_log: true
 
-    - name: Encrypt to the age recipient
-      ansible.builtin.command:
-        argv:
-          - age
-          - --encrypt
-          - --recipient
-          - "{{ fleet_backup_age_recipient }}"
-          - --output
-          - "{{ hs_work }}/headscale.tgz.age"
-          - "{{ hs_work }}/headscale.tgz"
-      changed_when: true
-
-    - name: Shred plaintext
-      ansible.builtin.command:
-        argv: [shred, -u, "{{ item }}"]
-      loop:
-        - "{{ hs_work }}/db.sqlite"
-        - "{{ hs_work }}/noise_private.key"
-        - "{{ hs_work }}/headscale.tgz"
-      changed_when: true
-      no_log: true
+        - name: Encrypt to the age recipient
+          ansible.builtin.command:
+            argv:
+              - age
+              - --encrypt
+              - --recipient
+              - "{{ fleet_backup_age_recipient }}"
+              - --output
+              - "{{ hs_work }}/headscale.tgz.age"
+              - "{{ hs_work }}/headscale.tgz"
+          changed_when: true
+      always:
+        # Runs even when a step above fails, so the database and the Noise
+        # private key never stay on disk in clear.
+        - name: Shred plaintext
+          ansible.builtin.shell: |
+            set -euo pipefail
+            for f in db.sqlite noise_private.key headscale.tgz; do
+              if [ -e "{{ hs_work }}/$f" ]; then shred -u "{{ hs_work }}/$f"; fi
+            done
+          args:
+            executable: /bin/bash
+          changed_when: true
+          no_log: true
 
     - name: Local backup dir on the controller
       ansible.builtin.file:
