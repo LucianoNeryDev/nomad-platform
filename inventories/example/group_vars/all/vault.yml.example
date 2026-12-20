@@ -20,6 +20,12 @@ vault_nomad_tls_agents:
     key_pem: |
       REPLACE_WITH_CLIENT_KEY_PEM
 
+# Only with headscale_tls_provider: provided (the default is Certbot).
+# vault_headscale_tls_cert_pem: |
+#   REPLACE_WITH_CERTIFICATE_CHAIN_PEM
+# vault_headscale_tls_key_pem: |
+#   REPLACE_WITH_PRIVATE_KEY_PEM
+
 # ntfy topic for the watchdog. Treat it as a password.
 vault_watchdog_ntfy_topic: REPLACE_WITH_LONG_RANDOM_TOPIC
 
