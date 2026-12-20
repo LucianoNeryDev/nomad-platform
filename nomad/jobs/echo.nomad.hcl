@@ -46,7 +46,9 @@ job "echo" {
       driver = "docker"
 
       config {
-        image   = "busybox:1.37.0"
+        # Pinned by digest like every other image (checked against two registry
+        # mirrors); the tag is kept for readability.
+        image   = "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
         command = "sh"
         args    = ["-c", "printf 'nomad-platform-echo\\n' > /tmp/index.html && exec httpd -f -p 8080 -h /tmp"]
         ports   = ["http"]
