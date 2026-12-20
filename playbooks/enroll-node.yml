@@ -3,7 +3,25 @@
 # inventory host with it.
 #   ansible-playbook playbooks/enroll-node.yml -e target=<host>
 # The key lives only in this run's memory; it is never written to disk on the
-# controller, to inventory or to git.
+# controller, to inventory or to git. A node that is already up on the tailnet
+# gets no new key, so a re-run changes nothing.
+- name: Check whether the target is already enrolled
+  hosts: "{{ target | default('target_is_required') }}"
+  gather_facts: false
+  tasks:
+    - name: Query Tailscale backend state
+      ansible.builtin.command:
+        argv: [tailscale, status, --json]
+      register: enroll_status
+      changed_when: false
+      failed_when: false
+
+    - name: Decide whether a key is needed
+      ansible.builtin.set_fact:
+        enroll_needed: >-
+          {{ enroll_status.rc != 0
+          or (enroll_status.stdout | default('{}', true) | from_json).BackendState | default('') != 'Running' }}
+
 - name: Mint one-use tagged pre-auth key
   hosts: headscale_servers[0]
   gather_facts: false
@@ -20,6 +38,7 @@
           host_vars. The Headscale server itself stays off its own tailnet.
 
     - name: Create pre-auth key for the target's tags
+      when: hostvars[target].enroll_needed | bool
       ansible.builtin.command:
         argv:
           - headscale
@@ -38,6 +57,7 @@
     - name: Keep the key in this host's facts for the next play
       ansible.builtin.set_fact:
         enroll_tailscale_authkey: "{{ enroll_preauth.stdout | trim }}"
+      when: hostvars[target].enroll_needed | bool
       no_log: true
 
 - name: Enroll target node
@@ -45,6 +65,6 @@
   serial: 1
   gather_facts: true
   vars:
-    tailscale_authkey: "{{ hostvars[groups['headscale_servers'][0]].enroll_tailscale_authkey }}"
+    tailscale_authkey: "{{ hostvars[groups['headscale_servers'][0]].enroll_tailscale_authkey | default('') }}"
   roles:
     - private_network_client

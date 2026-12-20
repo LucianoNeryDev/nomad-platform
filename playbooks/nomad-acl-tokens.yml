@@ -36,17 +36,37 @@
         mode: "0644"
       loop: "{{ nomad_policy_names }}"
 
+    - name: Read the applied ACL policies
+      ansible.builtin.uri:
+        url: "{{ nomad_cli_env.NOMAD_ADDR }}/v1/acl/policy/{{ item }}"
+        ca_path: "{{ nomad_cli_env.NOMAD_CACERT }}"
+        client_cert: "{{ nomad_cli_env.NOMAD_CLIENT_CERT }}"
+        client_key: "{{ nomad_cli_env.NOMAD_CLIENT_KEY }}"
+        headers:
+          X-Nomad-Token: "{{ nomad_management_token }}"
+        status_code: [200, 404]
+      loop: "{{ nomad_policy_names }}"
+      register: nomad_policies_applied
+      no_log: true
+
+    # Apply only a policy that is missing or whose rules differ from the file.
     - name: Apply ACL policies
+      when: >-
+        item.status != 200
+        or item.json.Rules | trim
+        != lookup('ansible.builtin.file', playbook_dir | dirname ~ '/nomad/policies/' ~ item.item ~ '.hcl') | trim
       ansible.builtin.command:
         argv:
           - /usr/local/bin/nomad
           - acl
           - policy
           - apply
-          - "{{ item }}"
-          - "/etc/nomad-acl/{{ item }}.hcl"
+          - "{{ item.item }}"
+          - "/etc/nomad-acl/{{ item.item }}.hcl"
       environment: "{{ nomad_cli_env | combine({'NOMAD_TOKEN': nomad_management_token}) }}"
-      loop: "{{ nomad_policy_names }}"
+      loop: "{{ nomad_policies_applied.results }}"
+      loop_control:
+        label: "{{ item.item }}"
       changed_when: true
       no_log: true
 

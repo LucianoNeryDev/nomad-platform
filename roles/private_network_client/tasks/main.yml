@@ -1,13 +1,4 @@
 ---
-- name: Require a one-use auth key
-  ansible.builtin.assert:
-    that:
-      - tailscale_authkey | length > 0
-    fail_msg: >-
-      Pass a one-use key at runtime only:
-      ansible-playbook playbooks/private-network.yml -e tailscale_authkey='...'
-      Do not store the key in inventory or git.
-
 - name: Install curl and ca-certificates
   ansible.builtin.apt:
     name:
@@ -100,6 +91,16 @@
   ansible.builtin.set_fact:
     tailscale_status: "{{ tailscale_status_raw.stdout | from_json }}"
   when: tailscale_status_raw.rc == 0 and tailscale_status_raw.stdout | length > 0
+
+- name: Require a one-use auth key for a node that is not up yet
+  ansible.builtin.assert:
+    that:
+      - tailscale_authkey | length > 0
+    fail_msg: >-
+      Pass a one-use key at runtime only:
+      ansible-playbook playbooks/private-network.yml -e tailscale_authkey='...'
+      Do not store the key in inventory or git.
+  when: tailscale_status is not defined or tailscale_status.BackendState != 'Running'
 
 - name: Enroll this node
   ansible.builtin.command:
