@@ -25,6 +25,12 @@ All notable changes to this project are documented here. The format follows
   replacement land on the surviving node's IPv6 tailnet address after a node
   failure, and both replicas stayed on one node after the failed node came
   back.
+- `headscale-backup.yml` shreds the plaintext database copy, Noise private
+  key and archive even when a step fails, as `nomad-snapshot.yml` already
+  did; before, a failed encryption left them in the work directory.
+- The restore drill (`headscale-backup-inspect.yml`) ignores the operator's
+  `~/.sqliterc`; one that turned on headers or column mode made a good backup
+  fail the integrity check.
 
 ## 0.1.0 - 2026-11-21
 
