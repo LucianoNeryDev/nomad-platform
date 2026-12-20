@@ -1,4 +1,16 @@
 ---
+- name: Require a known certificate source
+  ansible.builtin.assert:
+    that:
+      - headscale_tls_provider in ['letsencrypt', 'provided']
+      - >-
+        headscale_tls_provider != 'provided'
+        or (headscale_tls_cert_pem | length > 0 and headscale_tls_key_pem | length > 0)
+    fail_msg: >-
+      headscale_tls_provider must be letsencrypt or provided; provided needs
+      vault_headscale_tls_cert_pem and vault_headscale_tls_key_pem.
+  no_log: true
+
 - name: Install nginx and certbot
   ansible.builtin.apt:
     name:
@@ -105,9 +117,39 @@
     state: absent
   notify: Reload nginx
 
+- name: Provided certificate directory
+  ansible.builtin.file:
+    path: "{{ headscale_tls_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: headscale_tls_provider == 'provided'
+
+- name: Install provided certificate chain
+  ansible.builtin.copy:
+    content: "{{ headscale_tls_cert_pem }}"
+    dest: "{{ headscale_tls_dir }}/fullchain.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  when: headscale_tls_provider == 'provided'
+  notify: Reload nginx
+
+- name: Install provided certificate key
+  ansible.builtin.copy:
+    content: "{{ headscale_tls_key_pem }}"
+    dest: "{{ headscale_tls_dir }}/privkey.pem"
+    owner: root
+    group: root
+    mode: "0600"
+  when: headscale_tls_provider == 'provided'
+  no_log: true
+  notify: Reload nginx
+
 - name: Check for existing certificate
   ansible.builtin.stat:
-    path: "/etc/letsencrypt/live/{{ headscale_public_hostname }}/fullchain.pem"
+    path: "{{ headscale_tls_cert_path }}"
   register: headscale_cert
 
 - name: Install nginx Headscale site
@@ -148,6 +190,7 @@
   register: headscale_dns
   changed_when: false
   failed_when: false
+  when: headscale_tls_provider == 'letsencrypt'
 
 - name: Require grey-cloud DNS to this host
   ansible.builtin.assert:
@@ -157,6 +200,7 @@
       {{ headscale_public_hostname }} does not resolve to {{ headscale_public_ipv4 }}.
       Create DNS-only (grey-cloud, not proxied) A/AAAA records, then re-run
       playbooks/headscale.yml. Certbot cannot issue a certificate until then.
+  when: headscale_tls_provider == 'letsencrypt'
 
 - name: Issue Let's Encrypt certificate
   ansible.builtin.command:
@@ -177,10 +221,11 @@
       - http
   register: headscale_certbot
   changed_when: "'Certificate not yet due for renewal' not in headscale_certbot.stdout"
+  when: headscale_tls_provider == 'letsencrypt'
 
 - name: Recheck certificate after issuance
   ansible.builtin.stat:
-    path: "/etc/letsencrypt/live/{{ headscale_public_hostname }}/fullchain.pem"
+    path: "{{ headscale_tls_cert_path }}"
   register: headscale_cert_after
 
 - name: Install nginx Headscale site with TLS

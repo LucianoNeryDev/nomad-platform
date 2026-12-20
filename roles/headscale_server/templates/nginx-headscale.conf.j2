@@ -53,8 +53,8 @@ server {
   http2 off;
   server_name {{ headscale_public_hostname }};
 
-  ssl_certificate /etc/letsencrypt/live/{{ headscale_public_hostname }}/fullchain.pem;
-  ssl_certificate_key /etc/letsencrypt/live/{{ headscale_public_hostname }}/privkey.pem;
+  ssl_certificate {{ headscale_tls_cert_path }};
+  ssl_certificate_key {{ headscale_tls_key_path }};
   ssl_protocols TLSv1.2 TLSv1.3;
 
   location / {

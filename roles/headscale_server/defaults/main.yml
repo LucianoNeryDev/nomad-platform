@@ -14,3 +14,17 @@ headscale_metrics_listen_addr: 127.0.0.1:9090
 headscale_grpc_listen_addr: 127.0.0.1:50443
 headscale_magic_dns: false
 headscale_magic_dns_base: fleet.internal
+# Where the HTTPS certificate comes from. "letsencrypt" (default): Certbot
+# HTTP-01, which needs public DNS to this host. "provided": the PEM chain and
+# key below (from Ansible Vault), for a private CA or a certificate issued
+# elsewhere; no DNS check and no ACME request.
+headscale_tls_provider: letsencrypt
+headscale_tls_dir: /etc/headscale/tls
+headscale_tls_cert_pem: "{{ vault_headscale_tls_cert_pem | default('') }}"
+headscale_tls_key_pem: "{{ vault_headscale_tls_key_pem | default('') }}"
+headscale_tls_cert_path: >-
+  {{ headscale_tls_dir ~ '/fullchain.pem' if headscale_tls_provider == 'provided'
+  else '/etc/letsencrypt/live/' ~ headscale_public_hostname ~ '/fullchain.pem' }}
+headscale_tls_key_path: >-
+  {{ headscale_tls_dir ~ '/privkey.pem' if headscale_tls_provider == 'provided'
+  else '/etc/letsencrypt/live/' ~ headscale_public_hostname ~ '/privkey.pem' }}

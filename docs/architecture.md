@@ -50,7 +50,10 @@ provider other than the one it protects.
 
 - Headscale runs as a pinned, checksum-verified, held Debian package behind
   host nginx with Certbot HTTP-01 ([ADR 4](adr/0004-headscale-nginx.md)). The
-  role refuses to request a certificate until DNS points at the host.
+  role refuses to request a certificate until DNS points at the host. With
+  `headscale_tls_provider: provided` it installs a certificate and key from
+  Ansible Vault instead (a private CA, or a certificate issued elsewhere) and
+  skips the DNS check and ACME.
 - `headscale/policy.hujson` is **deny by default**: it always carries an
   explicit `grants` list, so Headscale never falls back to its implicit
   allow-all. Admins reach SSH and the Nomad API; clients reach the server's RPC
@@ -238,6 +241,7 @@ working when the scheduler or a whole provider is down.
 | `vault_nomad_gossip_key` | `nomad_server` |
 | `vault_nomad_tls_ca_pem` | `nomad_server`, `nomad_client` |
 | `vault_nomad_tls_agents[host].cert_pem` / `.key_pem` | `nomad_server`, `nomad_client` |
+| `vault_headscale_tls_cert_pem` / `vault_headscale_tls_key_pem` | `headscale_server`, only with `headscale_tls_provider: provided` |
 | `vault_watchdog_ntfy_topic` | `watchdog` |
 | `vault_forgejo_runner_tokens[name]` | `ci-runner-host.yml` |
 
