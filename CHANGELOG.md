@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Unit tests for the watchdog's alert schedule and delivery.
+- `headscale_tls_provider: provided` lets the Headscale role use a
+  certificate and key from Ansible Vault instead of Certbot HTTP-01, for a
+  private CA or a certificate issued elsewhere.
 
 ### Fixed
 
