@@ -1,5 +1,13 @@
 # nomad-platform
 
+**What it is:** Ansible, Headscale and Nomad for a small multi-provider fleet
+with a home node — health-gated deploys, mTLS and ACLs, private network,
+age-encrypted backups.
+**Try it:** see [Architecture](#architecture) and the playbooks in `playbooks/`
+(the real fleet config is private; values are variables here).
+**Status:** maintained, curated from the production repository; CI runs
+yamllint, ansible-lint, syntax checks, unit tests and gitleaks.
+
 Ansible, Headscale and Nomad for a small fleet spread across several providers
 and a home node. It is curated from the private repository that runs a real
 fleet: the roles, playbooks, jobs, policies, tests and decisions carry over,
